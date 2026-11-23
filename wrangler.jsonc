@@ -18,6 +18,11 @@
 			"database_id": "a163b893-7298-41fc-bc5f-5b2fbc5ab6cb"
 		}
 	],
+	// Workers AI (무료 플랜) — experimental_remote로 로컬 dev에서도 실계정 모델 사용.
+	"ai": {
+		"binding": "AI",
+		"experimental_remote": true
+	},
 	// Custom domain — Cloudflare가 DNS 레코드와 인증서를 자동 프로비저닝한다.
 	// workers_dev=true 로 기존 *.workers.dev 주소도 함께 유지 (racknerd cron·기존 에이전트 호환).
 	"workers_dev": true,

@@ -262,6 +262,16 @@ const allDonuts: Donut[] = [
     price: "$7.50",
     color: "#4D96FF",
   },
+  {
+    slug: "ai-lab",
+    name: "AI Lab",
+    description: "Workers AI 무료 실험실 — 텍스트·이미지",
+    route: "/ai-lab",
+    category: "Chef's Special",
+    tags: ["AI", "Playground"],
+    price: "$0.00",
+    color: "#9775FA",
+  },
 ];
 
 export const categories: Category[] = [
