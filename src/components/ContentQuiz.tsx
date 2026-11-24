@@ -7,10 +7,11 @@ import {
   pointsForCorrect,
   difficultyScore,
   difficultyLabel,
+  shuffle,
   type PlayQuestion,
   type QuizConfig,
 } from "@/lib/quiz";
-import { findTopic } from "@/lib/quiz-content";
+import { findTopic, type ContentTopic } from "@/lib/quiz-content";
 import { formatTime, submitScore } from "@/lib/leaderboard";
 
 const FEEDBACK_MS = 1100;
@@ -21,9 +22,17 @@ type Phase = "idle" | "play" | "results" | "saved";
 
 /** Inline story quiz for a gino content page: reads the topic's bank,
  *  plays a no-timer comprehension round, and saves to the shared D1
- *  leaderboard under the page's topic. */
-export default function ContentQuiz({ topicSlug }: { topicSlug: string }) {
-  const topic = findTopic(topicSlug);
+ *  leaderboard under the page's topic. Pass `injected` to play a topic
+ *  that has no static bank (e.g. a generated AI lesson). */
+export default function ContentQuiz({
+  topicSlug,
+  injected,
+}: {
+  topicSlug: string;
+  /** 정적 은행에 없는 주제. 주면 topicSlug 대신 이 문제들을 낸다. */
+  injected?: ContentTopic;
+}) {
+  const topic = injected ?? findTopic(topicSlug);
   const [phase, setPhase] = useState<Phase>("idle");
   const [questions, setQuestions] = useState<PlayQuestion[]>([]);
   const [qIndex, setQIndex] = useState(0);
@@ -60,7 +69,16 @@ export default function ContentQuiz({ topicSlug }: { topicSlug: string }) {
   const locked = picked !== null;
 
   function start() {
-    setQuestions(buildPlayQuestions(config));
+    // 주입된 문제는 이미 완성형이라 보기 순서만 섞는다. 정적 주제는 은행에서 뽑는다.
+    setQuestions(
+      injected
+        ? injected.questions.map((q) => ({
+            display: q.prompt,
+            options: shuffle(q.options),
+            answer: q.answer,
+          }))
+        : buildPlayQuestions(config),
+    );
     setQIndex(0);
     setPicked(null);
     setGained(null);

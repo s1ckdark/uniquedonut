@@ -377,5 +377,6 @@ export function topicEmoji(slug: string): string {
   if (slug === "memory") return "🧠";
   if (slug === "dictation") return "📝";
   if (slug === "camping") return "🏕️";
+  if (slug === "ai-lesson") return "🪄";
   return findTopic(slug)?.emoji ?? "📚";
 }

@@ -50,4 +50,5 @@ test("topicEmoji: non-story topics map to their fixed emoji", () => {
   assert.equal(topicEmoji("memory"), "🧠");
   assert.equal(topicEmoji("dictation"), "📝");
   assert.equal(topicEmoji("camping"), "🏕️");
+  assert.equal(topicEmoji("ai-lesson"), "🪄");
 });

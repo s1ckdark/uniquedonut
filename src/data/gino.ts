@@ -122,4 +122,12 @@ export const ginoContents: GinoContent[] = [
     emoji: "🏕️",
     color: "#F4A261",
   },
+  {
+    slug: "ai-lesson",
+    name: "AI 학습지",
+    description: "주제를 적으면 설명과 퀴즈가 쫙!",
+    href: "/ai-lesson",
+    emoji: "🪄",
+    color: "#9775FA",
+  },
 ];
