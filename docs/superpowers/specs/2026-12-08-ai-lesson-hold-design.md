@@ -48,7 +48,8 @@ Re-enable = set it to `true` and deploy. No other change.
 
 `visibleGinoContents(contents, aiLessonEnabled = AI_LESSON_ENABLED)` in
 `src/lib/feature-flags.ts` returns the list without the `ai-lesson` entry
-when the feature is off. `src/app/gino/page.tsx` maps over it.
+when the feature is off (15 registry entries → 14 cards).
+`src/app/gino/page.tsx` maps over it.
 
 The `ginoContents` registry entry in `src/data/gino.ts` is kept (with a
 comment pointing at the switch), so the registry still describes the

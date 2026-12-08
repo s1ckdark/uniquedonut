@@ -323,7 +323,7 @@ If `next start` fails to boot for a reason unrelated to this change (e.g. the Op
 
 - [ ] **Step 5: Browser check on the dev server**
 
-Open `http://localhost:3000/gino` — the grid has 15 cards and no "AI 학습지" card. Open `http://localhost:3000/ai-lesson` — the 404 page. Take one screenshot of the hub as evidence.
+Open `http://localhost:3000/gino` — the grid has 14 cards (15 registry entries minus the held one) and no "AI 학습지" card. Open `http://localhost:3000/ai-lesson` — the 404 page. Take one screenshot of the hub as evidence.
 
 - [ ] **Step 6: Wrap up**
 
