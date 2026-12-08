@@ -285,7 +285,8 @@ function scoreLevelness(shapes: StrokeShape[], cells: ScoredCellWithY[]): number
   }).filter((d): d is number => d !== null);
   const baseline = drifts.length ? mean(drifts) : null;
   if (tilt !== null && baseline !== null) return Math.round(0.7 * tilt + 0.3 * baseline);
-  return tilt ?? baseline;
+  const only = tilt ?? baseline;
+  return only === null ? null : Math.round(only);
 }
 
 /** 직선: 곧은 획만 본다 — 곡선(ㅇ, ㅁ의 활)과 삐뚤어진 직선은 구분할 수 없다. */

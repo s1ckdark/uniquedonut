@@ -209,6 +209,12 @@ test("levelness: tilt and baseline are mixed 0.7 / 0.3", () => {
   assert.ok(mixed > baselineOnly && mixed < 100);
 });
 
+test("levelness: tilt-only and baseline-only scores are whole numbers", () => {
+  const tilted = line(0.2, 1.6, 0.8, 1.6 - 0.6 * Math.tan((10 * Math.PI) / 180));
+  assert.equal(mustScore([tilted], "levelness"), 53);
+  assert.equal(mustScore([box(0, 1, 0.35), box(1, 1, 0.35, 0, 0.2)], "levelness", 2), 56);
+});
+
 test("straightness: wobbly or bowed lines score low, an arc is not judged", () => {
   assert.ok(mustScore([wavy(0.02)], "straightness") >= 95);
   assert.ok(mustScore([wavy(0.06)], "straightness") < 70);
