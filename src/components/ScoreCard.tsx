@@ -86,7 +86,9 @@ export default function ScoreCard({
               <span className="w-20 shrink-0 text-sm font-bold">{label}</span>
               {value === null ? (
                 <span className="text-xs font-bold text-white/60">
-                  🖊 Apple Pencil이 필요해요
+                  {key === "thickness"
+                    ? "🖊 Apple Pencil이 필요해요"
+                    : "곧은 획이 없어 채점하지 않았어요"}
                 </span>
               ) : (
                 <>
