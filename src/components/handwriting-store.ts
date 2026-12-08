@@ -200,8 +200,9 @@ export async function postAlbumEntry(payload: {
   text: string;
   total: number;
   letters: string | null;
-  png: string;
-}): Promise<"saved" | "not-better" | "failed"> {
+  png: string | null;
+}): Promise<"saved" | "not-better" | "too-large" | "failed"> {
+  if (!payload.png) return "too-large";
   try {
     const gallery = ensureGallery();
     const res = await fetch("/api/handwriting/album", {

@@ -33,7 +33,7 @@ import {
   type HandwritingTarget,
   type Stroke,
 } from "@/lib/handwriting";
-import type { PracticeRow } from "@/lib/handwriting-ai";
+import { combineScore, type PracticeRow } from "@/lib/handwriting-ai";
 import { ALBUM_MIN_TOTAL } from "@/lib/handwriting-album";
 
 const ACCENT = "#F9C74F";
@@ -53,7 +53,7 @@ interface GradeSnapshot {
   rows: PracticeRow[];
   result: HandwritingResult;
   checkPng: string | null;
-  shouldSaveAlbum: boolean;
+  canReachAlbum: boolean;
   albumPng: string | null;
 }
 
@@ -151,40 +151,37 @@ export default function HandwritingPage() {
     writeSaved({ ...saved, words: saved.words.filter((w) => w !== word) });
   }
 
+  async function saveAlbum(word: string, total: number, letters: string | null, png: string | null, seq: number) {
+    const status = await postAlbumEntry({ text: word, total, letters, png });
+    if (status === "saved") setAlbumRefresh((n) => n + 1);
+    if (status !== "not-better" && checkSeqRef.current === seq) setAlbumNotice({ status });
+  }
+
   async function runCheckAndSave(snap: GradeSnapshot, seq: number) {
-    let letters: string | null = null;
-    if (HANDWRITING_AI_ENABLED) {
-      if (!snap.checkPng) {
-        if (checkSeqRef.current === seq) setLetterCheck({ status: "failed" });
-      } else {
-        if (checkSeqRef.current === seq) setLetterCheck({ status: "checking" });
-        const controller = new AbortController();
-        checkAbortRef.current = { controller, keepForAlbum: snap.shouldSaveAlbum };
-        const outcome = await requestLetterCheck(
-          { text: snap.target.text, rows: snap.rows, png: snap.checkPng, written: snap.result.cells },
-          controller,
-        );
-        if (checkAbortRef.current?.controller === controller) checkAbortRef.current = null;
-        if (outcome.status === "done") letters = `${outcome.summary.ok}/${outcome.summary.total}`;
-        if (checkSeqRef.current === seq) setLetterCheck(outcome);
-      }
-    }
-    if (!snap.shouldSaveAlbum) return;
-    if (!snap.albumPng) {
-      if (checkSeqRef.current === seq) setAlbumNotice({ status: "too-large" });
+    if (!snap.checkPng) {
+      if (checkSeqRef.current === seq) setLetterCheck({ status: "failed" });
       return;
     }
-    const savedState = await postAlbumEntry({
-      text: snap.target.text,
-      total: snap.result.total,
-      letters,
-      png: snap.albumPng,
-    });
-    if (savedState === "saved") {
-      setAlbumRefresh((n) => n + 1);
-      if (checkSeqRef.current === seq) setAlbumNotice({ status: "saved" });
-    } else if (savedState === "failed" && checkSeqRef.current === seq) {
-      setAlbumNotice({ status: "failed" });
+    if (checkSeqRef.current === seq) setLetterCheck({ status: "checking" });
+    const controller = new AbortController();
+    checkAbortRef.current = { controller, keepForAlbum: snap.canReachAlbum };
+    const outcome = await requestLetterCheck(
+      { text: snap.target.text, rows: snap.rows, png: snap.checkPng, written: snap.result.cells },
+      controller,
+    );
+    if (checkAbortRef.current?.controller === controller) checkAbortRef.current = null;
+    if (outcome.status !== "done") {
+      if (checkSeqRef.current === seq) setLetterCheck(outcome);
+      return;
+    }
+    const final = combineScore(snap.result.total, outcome.summary);
+    const newBest = recordGradeBest(parseSaved(readSavedRaw()), snap.target.text, final.total, final.stars);
+    if (checkSeqRef.current === seq) {
+      setIsNewBest(newBest);
+      setLetterCheck(outcome);
+    }
+    if (newBest && final.total >= ALBUM_MIN_TOTAL) {
+      await saveAlbum(snap.target.text, final.total, `${outcome.summary.ok}/${outcome.summary.total}`, snap.albumPng, seq);
     }
   }
 
@@ -210,28 +207,30 @@ export default function HandwritingPage() {
       setGradeError(NO_INK);
       return;
     }
-    const newBest = recordGradeBest(saved, text, r.total, r.stars);
     setGradeError(null);
     setResult(r);
-    setIsNewBest(newBest);
     setAlbumNotice({ status: "idle" });
 
-    const rows = PRACTICE_ROWS.filter((row) =>
-      r.cells.some((c) => c.row === row),
-    ) as PracticeRow[];
+    const rows = PRACTICE_ROWS.filter((row) => r.cells.some((c) => c.row === row)) as PracticeRow[];
     const online = typeof navigator === "undefined" || navigator.onLine;
-    const shouldSaveAlbum = online && newBest && r.total >= ALBUM_MIN_TOTAL;
-    const snap: GradeSnapshot = {
-      target,
-      rows,
-      result: r,
-      checkPng: HANDWRITING_AI_ENABLED ? renderCheckPng(target, strokes, rows) : null,
-      shouldSaveAlbum,
-      albumPng: shouldSaveAlbum ? renderAlbumPng(target, strokes, rows) : null,
-    };
+    const canReachAlbum = r.total >= ALBUM_MIN_TOTAL;
+    const albumPng = canReachAlbum ? renderAlbumPng(target, strokes, rows) : null;
+
+    if (!HANDWRITING_AI_ENABLED) {
+      const newBest = recordGradeBest(saved, text, r.total, r.stars);
+      setIsNewBest(newBest);
+      if (online && newBest && canReachAlbum) {
+        checkSeqRef.current += 1;
+        void saveAlbum(target.text, r.total, null, albumPng, checkSeqRef.current);
+      }
+      return;
+    }
+
+    setIsNewBest(false);
+    const snap: GradeSnapshot = { target, rows, result: r, checkPng: renderCheckPng(target, strokes, rows), canReachAlbum, albumPng };
     gradeSnapRef.current = snap;
     if (!online) {
-      setLetterCheck(HANDWRITING_AI_ENABLED ? { status: "offline" } : { status: "idle" });
+      setLetterCheck({ status: "offline" });
       return;
     }
     checkSeqRef.current += 1;
