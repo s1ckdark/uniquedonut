@@ -6,6 +6,7 @@ import {
   validateTopic,
   type LessonParse,
 } from "@/lib/lesson";
+import { AI_LESSON_ENABLED } from "@/lib/feature-flags";
 
 // AI 학습지 생성 — Workers AI(Gemma 4)에 주제를 넘기고 설명+퀴즈 JSON을
 // 받는다. 모델 출력은 lib/lesson의 규칙 검증을 통과한 것만 돌려준다.
@@ -13,6 +14,8 @@ import {
 // 공개 엔드포인트라 무료 할당량(하루 10,000 Neurons)을 지키는 장치가 둘 있다.
 //  · IP당 단기 횟수 제한 — isolate 메모리라 완충장치일 뿐이다
 //  · 계정 하루 총 생성 수 상한 — D1에 기록돼 isolate를 넘어 보존된다
+//
+// AI_LESSON_ENABLED가 꺼져 있으면(보류 중) 본문도 읽지 않고 404로 끝낸다.
 
 export const dynamic = "force-dynamic";
 
@@ -90,6 +93,10 @@ async function generate(
 }
 
 export async function POST(request: Request) {
+  // 보류 중 — 모델을 부르지도, 횟수를 세지도 않는다.
+  if (!AI_LESSON_ENABLED) {
+    return Response.json({ error: "Not Found" }, { status: 404 });
+  }
   let body: Record<string, unknown>;
   try {
     body = (await request.json()) as Record<string, unknown>;
