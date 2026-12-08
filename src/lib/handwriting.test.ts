@@ -43,6 +43,36 @@ const box = (col: number, row: number, inset = 0.2, dx = 0, dy = 0): Stroke =>
     [col + inset + dx, row + inset + dy],
   ]);
 
+/** 가로선 위에 사인파 물결 — 양 끝은 (0.2,1.5)·(0.8,1.5). */
+const wavy = (amp: number): Stroke => {
+  const out: Stroke = [];
+  for (let i = 0; i <= 60; i++) {
+    const t = i / 60;
+    out.push({ x: 0.2 + 0.6 * t, y: 1.5 + amp * Math.sin(t * Math.PI * 6), p: PEN, w: W });
+  }
+  return out;
+};
+
+/** 양 끝은 (0.2,1.5)·(0.8,1.5), 가운데가 sag만 아래로 휜 활. */
+const bowed = (sag: number): Stroke => {
+  const out: Stroke = [];
+  for (let i = 0; i <= 60; i++) {
+    const t = i / 60;
+    out.push({ x: 0.2 + 0.6 * t, y: 1.5 + sag * 4 * t * (1 - t), p: PEN, w: W });
+  }
+  return out;
+};
+
+/** 칸 (0,1) 가운데의 위쪽 반원. */
+const arc = (): Stroke => {
+  const out: Stroke = [];
+  for (let i = 0; i <= 40; i++) {
+    const a = Math.PI - (Math.PI * i) / 40;
+    out.push({ x: 0.5 + 0.3 * Math.cos(a), y: 1.5 - 0.3 * Math.sin(a), p: PEN, w: W });
+  }
+  return out;
+};
+
 /** 결과가 있어야 하는 자리에서 null을 실패로 바꾼다. */
 function must<T>(value: T | null): T {
   assert.ok(value, "expected a result");
@@ -51,6 +81,18 @@ function must<T>(value: T | null): T {
 
 const score = (strokes: Stroke[], cols = 1, pen = true) =>
   scoreHandwriting(strokes, cols, pen);
+
+/** 채점 결과에서 null이 아닌 기준 점수를 꺼낸다. */
+function mustScore(
+  strokes: Stroke[],
+  key: "levelness" | "straightness" | "thickness",
+  cols = 1,
+  pen = true,
+): number {
+  const value = must(score(strokes, cols, pen)).criteria[key];
+  assert.ok(value !== null, `${key} should be scored`);
+  return value;
+}
 
 test("normalizeTarget: trims, collapses whitespace and gives every space its own cell", () => {
   const t = normalizeTarget("  나는   학교에 간다 ");
@@ -128,4 +170,40 @@ test("scoreHandwriting: null when nothing is written in the practice rows", () =
   assert.equal(score([{ x: 0.5, y: 1.5, p: PEN, w: W }]), null); // 점 하나
   assert.equal(score([line(0.2, 3.5, 0.8, 3.5)]), null); // 시트 아래
   assert.equal(score([]), null);
+});
+
+test("levelness and straightness: a level line and a plumb line score 100", () => {
+  assert.equal(mustScore([line(0.2, 1.5, 0.8, 1.5)], "levelness"), 100);
+  assert.equal(mustScore([line(0.2, 1.5, 0.8, 1.5)], "straightness"), 100);
+  assert.equal(mustScore([line(0.5, 1.2, 0.5, 1.8)], "levelness"), 100);
+});
+
+test("levelness: a 20° tilt scores at the floor, a diagonal is not judged", () => {
+  assert.ok(mustScore([line(0.2, 1.3, 0.7636, 1.5054)], "levelness") <= 25);
+  assert.equal(must(score([line(0.3, 1.3, 0.7, 1.7)])).criteria.levelness, null);
+  assert.equal(mustScore([line(0.3, 1.3, 0.7, 1.7)], "straightness"), 100);
+});
+
+test("levelness: letters sitting at different heights lower the baseline score", () => {
+  assert.ok(mustScore([box(0, 1, 0.35), box(1, 1, 0.35, 0, 0.3)], "levelness", 2) <= 25);
+  assert.equal(mustScore([box(0, 1, 0.35), box(1, 1, 0.35)], "levelness", 2), 100);
+});
+
+test("levelness: tilt and baseline are mixed 0.7 / 0.3", () => {
+  const mixed = mustScore([line(0.2, 1.5, 0.8, 1.5), box(1, 1, 0.3, 0, 0.2)], "levelness", 2);
+  const baselineOnly = mustScore([box(0, 1, 0.3), box(1, 1, 0.3, 0, 0.2)], "levelness", 2);
+  assert.ok(mixed > baselineOnly && mixed < 100);
+});
+
+test("straightness: wobbly or bowed lines score low, an arc is not judged", () => {
+  assert.ok(mustScore([wavy(0.02)], "straightness") >= 95);
+  assert.ok(mustScore([wavy(0.06)], "straightness") < 70);
+  assert.ok(mustScore([bowed(0.15)], "straightness") < 70);
+  assert.equal(must(score([arc()])).criteria.straightness, null);
+  assert.equal(must(score([arc()])).criteria.levelness, null);
+
+  // ㄱ자 획 한 획(세로→가로)은 시선에서 벌어져 있어 곧은 획이 아니다
+  const corner = must(score([along([[0.2, 1.2], [0.2, 1.5], [0.8, 1.5]])]));
+  assert.equal(corner.criteria.straightness, null);
+  assert.equal(corner.criteria.levelness, null);
 });

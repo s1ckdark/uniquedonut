@@ -24,6 +24,7 @@ export const TUNING = {
   sizeBadHi: 1.15,
   spillPenalty: 400,
   lineLikeRatio: 0.8, // chord/arc — 이 이상이면 곧은 획으로 본다
+  lineLikeThin: 0.25, // 시선에서 수직으로 퍼진 폭/chord — 이 이하여도 곧은 획 (물결치는 선)
   lineLikeArc: 0.25,
   axisAngleMax: 35, // 가로·세로축에서 이 각도 안이면 기울기를 채점한다
   tiltFree: 3,
@@ -190,6 +191,80 @@ function scoreCell(cell: InkCell): ScoredCellWithY {
   };
 }
 
+interface StrokeShape {
+  axisAngle: number; // 가로·세로축에서 떨어진 각도(도)
+  lineLike: boolean; // 곧은 획으로 보이는가
+  axisLine: boolean; // 곧은 획이고 가로·세로축 근처인가
+  wobble: number; // 시선에서 구불거린 정도
+}
+
+/** 획 하나의 모양. 시작점과 끝점이 겹치면(점·닫힌 고리) 방향이 없어 null. */
+function shapeStroke(s: Stroke): StrokeShape | null {
+  const a = s[0];
+  const b = s[s.length - 1];
+  const dx = b.x - a.x;
+  const dy = b.y - a.y;
+  const chord = Math.hypot(dx, dy);
+  if (chord === 0) return null;
+  let arc = 0;
+  for (let i = 1; i < s.length; i++) {
+    arc += Math.hypot(s[i].x - s[i - 1].x, s[i].y - s[i - 1].y);
+  }
+  const thetaDeg = (Math.atan2(Math.abs(dy), Math.abs(dx)) * 180) / Math.PI;
+  const axisAngle = Math.min(thetaDeg, 90 - thetaDeg);
+  const ux = dx / chord;
+  const uy = dy / chord;
+  let squares = 0;
+  let perpMin = Infinity;
+  let perpMax = -Infinity;
+  for (const q of s) {
+    const perp = (q.x - a.x) * uy - (q.y - a.y) * ux;
+    squares += perp * perp;
+    perpMin = Math.min(perpMin, perp);
+    perpMax = Math.max(perpMax, perp);
+  }
+  // 경로가 거의 곧거나, 물결치더라도 시선에서 얇게 붙어 있으면 곧은 획이다.
+  // L자(ㄱ)·원(ㅇ)은 시선에서 멀리 벌어져 있어 제외된다.
+  const thin = (perpMax - perpMin) / chord;
+  const lineLike =
+    arc >= TUNING.lineLikeArc &&
+    (chord / arc >= TUNING.lineLikeRatio || thin <= TUNING.lineLikeThin);
+  return {
+    axisAngle,
+    lineLike,
+    axisLine: lineLike && axisAngle <= TUNING.axisAngleMax,
+    wobble: Math.sqrt(squares / s.length) / chord,
+  };
+}
+
+function stddev(xs: number[]): number {
+  const m = mean(xs);
+  return Math.sqrt(mean(xs.map((x) => (x - m) ** 2)));
+}
+
+/** 수평: 가로·세로 획의 기울기(0.7) + 줄 전체의 상하 흔들림(0.3). 둘 다 없으면 null. */
+function scoreLevelness(shapes: StrokeShape[], cells: ScoredCellWithY[]): number | null {
+  const lines = shapes.filter((s) => s.axisLine);
+  const tilt = lines.length
+    ? mean(lines.map((s) => down(s.axisAngle, TUNING.tiltFree, TUNING.tiltBad)))
+    : null;
+  const drifts = PRACTICE_ROWS.map((row) => {
+    const ys = cells.filter((c) => c.row === row).map((c) => c.centerY);
+    return ys.length >= 2 ? down(stddev(ys), TUNING.driftFree, TUNING.driftBad) : null;
+  }).filter((d): d is number => d !== null);
+  const baseline = drifts.length ? mean(drifts) : null;
+  if (tilt !== null && baseline !== null) return Math.round(0.7 * tilt + 0.3 * baseline);
+  return tilt ?? baseline;
+}
+
+/** 직선: 곧은 획만 본다 — 곡선(ㅇ, ㅁ의 활)과 삐뚤어진 직선은 구분할 수 없다. */
+function scoreStraightness(shapes: StrokeShape[]): number | null {
+  const lines = shapes.filter((s) => s.lineLike);
+  return lines.length
+    ? Math.round(mean(lines.map((s) => down(s.wobble, TUNING.wobbleFree, TUNING.wobbleBad))))
+    : null;
+}
+
 /** 쓴 글씨를 네 기준으로 채점한다. 연습 줄에 글씨가 없으면 null. */
 export function scoreHandwriting(
   strokes: Stroke[],
@@ -221,8 +296,11 @@ export function scoreHandwriting(
 
   const cells = written.map(scoreCell);
   const placement = Math.round(mean(cells.map((c) => c.placement)));
+  const shapes = strokes.map(shapeStroke).filter((s): s is StrokeShape => s !== null);
+  const levelness = scoreLevelness(shapes, cells);
+  const straightness = scoreStraightness(shapes);
   return {
-    criteria: { thickness: null, levelness: null, straightness: null, placement },
+    criteria: { thickness: null, levelness, straightness, placement },
     total: placement,
     stars: 1,
     tip: "",
