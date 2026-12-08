@@ -1,113 +1,60 @@
 "use client";
 
 import Link from "next/link";
-import { useMemo, useState, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import AlbumPanel from "@/components/AlbumPanel";
+import ScoreCard, { type AlbumSaveNotice, type LetterCheckState } from "@/components/ScoreCard";
 import WritingSheet from "@/components/WritingSheet";
-import { DICTATION_BANK, type DictationTier } from "@/lib/dictation";
+import { renderAlbumPng, renderCheckPng } from "@/components/handwriting-art";
 import {
-  frameColor,
+  CUSTOM_MAX,
+  DEFAULT_WORDS,
+  HANDWRITING_TIERS,
+  adoptGalleryFromUrl,
+  hasTouch,
+  parseSaved,
+  postAlbumEntry,
+  readAdoptedLink,
+  readGallery,
+  readSavedRaw,
+  recordGradeBest,
+  requestLetterCheck,
+  subscribeStorage,
+  writeSaved,
+} from "@/components/handwriting-store";
+import { DICTATION_BANK } from "@/lib/dictation";
+import { HANDWRITING_AI_ENABLED } from "@/lib/feature-flags";
+import {
+  PRACTICE_ROWS,
   normalizeTarget,
   scoreHandwriting,
   targetError,
-  type Criteria,
   type HandwritingResult,
   type HandwritingTarget,
   type Stroke,
 } from "@/lib/handwriting";
+import type { PracticeRow } from "@/lib/handwriting-ai";
+import { ALBUM_MIN_TOTAL } from "@/lib/handwriting-album";
 
 const ACCENT = "#F9C74F";
-const STORAGE_KEY = "gino-handwriting";
-const CUSTOM_MAX = 30;
 const NO_INK = "먼저 글씨를 써보세요!";
-
-const TIERS: Array<{ tier: DictationTier; label: string }> = [
-  { tier: "words", label: "🌱 낱말" },
-  { tier: "sentences", label: "🔥 짧은 문장" },
-  { tier: "advanced", label: "⚡ 어려운 낱말" },
-];
-const DEFAULT_WORDS = TIERS.flatMap(({ tier }) =>
-  DICTATION_BANK[tier].map((entry) => entry.word),
-);
 const FALLBACK: HandwritingTarget = { text: "꽃씨", cells: ["꽃", "씨"] };
-
-// 터치가 없는 기기(데스크톱) / 펜슬을 아직 안 쓴 터치 기기
 const DESKTOP_NOTICE =
   "✏️ 이 연습은 아이패드 + Apple Pencil이 필요해요 — 마우스로 돌려볼 수 있지만 굵기는 채점하지 않아요";
 const PENCIL_NOTICE = "🖊 Apple Pencil으로 써보세요 — 손가락으로는 그려지지 않아요";
 
-const STARS: Record<1 | 2 | 3, string> = { 1: "⭐", 2: "⭐⭐", 3: "⭐⭐⭐" };
-const CHEER: Record<1 | 2 | 3, string> = { 1: "다시 해볼까?", 2: "좋아요!", 3: "멋져요!" };
-const CRITERIA: Array<{ key: keyof Criteria; label: string }> = [
-  { key: "thickness", label: "✏️ 굵기" },
-  { key: "levelness", label: "📏 수평" },
-  { key: "straightness", label: "📐 직선" },
-  { key: "placement", label: "🏠 자리" },
-];
-
-interface Saved {
-  words: string[]; // 직접 입력한 글씨, 최신순
-  best: Record<string, number>; // 글씨별 최고 별
-  last: string | null; // 마지막으로 연습한 글씨
-}
-
-/** 쓴 획 하나. 펜슬인지 따로 둔다 — 마우스에는 필압이 없어 굵기를 채점할 수 없다. */
 interface InkMark {
   stroke: Stroke;
   pen: boolean;
 }
 
-const EMPTY: Saved = { words: [], best: {}, last: null };
-
-// localStorage를 React 밖의 저장소처럼 다룬다 — 마운트 효과 없이 바로 읽고, 쓰면 구독자에게 알린다.
-const listeners = new Set<() => void>();
-function subscribe(listener: () => void): () => void {
-  listeners.add(listener);
-  return () => {
-    listeners.delete(listener);
-  };
-}
-function readRaw(): string | null {
-  try {
-    return window.localStorage.getItem(STORAGE_KEY);
-  } catch {
-    return null;
-  }
-}
-function hasTouch(): boolean {
-  return navigator.maxTouchPoints > 0;
-}
-function parseSaved(raw: string | null): Saved {
-  if (!raw) return EMPTY;
-  try {
-    const s = JSON.parse(raw) as Partial<Saved> | null;
-    if (!s || typeof s !== "object") return EMPTY;
-    // 별은 1~3만 믿는다 — 저장소에 다른 값이 섞여 있으면 표시와 기록이 어긋난다
-    const best: Record<string, number> = {};
-    if (s.best && typeof s.best === "object") {
-      for (const [text, stars] of Object.entries(s.best)) {
-        if (stars === 1 || stars === 2 || stars === 3) best[text] = stars;
-      }
-    }
-    return {
-      words: Array.isArray(s.words)
-        ? s.words
-            .filter((w): w is string => typeof w === "string" && normalizeTarget(w) !== null)
-            .slice(0, CUSTOM_MAX)
-        : [],
-      best,
-      last: typeof s.last === "string" && normalizeTarget(s.last) !== null ? s.last : null,
-    };
-  } catch {
-    return EMPTY;
-  }
-}
-function writeSaved(next: Saved): void {
-  try {
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
-  } catch {
-    // 저장 공간이 가득 차도 화면에는 보여준다
-  }
-  listeners.forEach((listener) => listener());
+interface GradeSnapshot {
+  target: HandwritingTarget;
+  rows: PracticeRow[];
+  result: HandwritingResult;
+  checkPng: string | null;
+  shouldSaveAlbum: boolean;
+  albumPng: string | null;
 }
 
 const pill = (on: boolean): string =>
@@ -118,42 +65,71 @@ const pill = (on: boolean): string =>
   }`;
 
 export default function HandwritingPage() {
-  const raw = useSyncExternalStore(subscribe, readRaw, () => null);
+  const raw = useSyncExternalStore(subscribeStorage, readSavedRaw, () => null);
   const saved = useMemo(() => parseSaved(raw), [raw]);
-  // 서버는 null(판단 보류), 클라이언트는 터치 가능 여부 — 아이패드에서 데스크톱 안내가 깜빡이지 않게 한다
-  const touch = useSyncExternalStore(subscribe, hasTouch, () => null);
+  const gallery = useSyncExternalStore(subscribeStorage, readGallery, () => null);
+  const openedByLink = useSyncExternalStore(subscribeStorage, readAdoptedLink, () => false);
+  const touch = useSyncExternalStore(subscribeStorage, hasTouch, () => null);
 
   const [chosen, setChosen] = useState<string | null>(null);
   const [panel, setPanel] = useState<"none" | "list" | "input">("none");
+  const [albumToggle, setAlbumToggle] = useState<boolean | null>(null);
+  const [albumRefresh, setAlbumRefresh] = useState(0);
   const [input, setInput] = useState("");
   const [inputError, setInputError] = useState<string | null>(null);
   const [ink, setInk] = useState<InkMark[]>([]);
   const [result, setResult] = useState<HandwritingResult | null>(null);
+  const [isNewBest, setIsNewBest] = useState(false);
+  const [letterCheck, setLetterCheck] = useState<LetterCheckState>({ status: "idle" });
+  const [albumNotice, setAlbumNotice] = useState<AlbumSaveNotice>({ status: "idle" });
   const [gradeError, setGradeError] = useState<string | null>(null);
   const [penSeen, setPenSeen] = useState(false);
+
+  const checkSeqRef = useRef(0);
+  const checkAbortRef = useRef<{ controller: AbortController; keepForAlbum: boolean } | null>(null);
+  const gradeSnapRef = useRef<GradeSnapshot | null>(null);
+
+  useEffect(() => {
+    adoptGalleryFromUrl();
+    return () => {
+      if (checkAbortRef.current && !checkAbortRef.current.keepForAlbum) {
+        checkAbortRef.current.controller.abort();
+      }
+    };
+  }, []);
 
   const words = useMemo(
     () => [...saved.words, ...DEFAULT_WORDS.filter((w) => !saved.words.includes(w))],
     [saved.words],
   );
   const strokes = useMemo(() => ink.map((mark) => mark.stroke), [ink]);
-  // 굵기는 모든 글씨를 펜슬로 썼을 때만 채점한다
   const penInk = ink.length > 0 && ink.every((mark) => mark.pen);
   const text = chosen ?? saved.last ?? DEFAULT_WORDS[0];
   const target = useMemo(() => normalizeTarget(text) ?? FALLBACK, [text]);
-  // 펜슬을 한 번이라도 봤으면 안내는 끈다. 서버는 null(판단 보류) — 아이패드에서 데스크톱 안내가 깜빡이지 않게 한다.
-  let notice: string | null = null;
-  if (!penSeen && touch !== null) notice = touch ? PENCIL_NOTICE : DESKTOP_NOTICE;
+  const showAlbum = albumToggle ?? openedByLink;
+  const notice = !penSeen && touch !== null ? (touch ? PENCIL_NOTICE : DESKTOP_NOTICE) : null;
   const best = saved.best[text] as 1 | 2 | 3 | undefined;
 
-  /** 새 글씨를 놓고 캔버스를 비운다. nextWords에는 직접 입력 목록을 그대로, 또는 새 글씨를 더한 목록을 준다. */
+  function discardGrade() {
+    checkSeqRef.current += 1;
+    if (checkAbortRef.current && !checkAbortRef.current.keepForAlbum) {
+      checkAbortRef.current.controller.abort();
+      checkAbortRef.current = null;
+    }
+    gradeSnapRef.current = null;
+    setResult(null);
+    setIsNewBest(false);
+    setLetterCheck({ status: "idle" });
+    setAlbumNotice({ status: "idle" });
+    setGradeError(null);
+  }
+
   function start(nextText: string, nextWords: string[] = saved.words) {
-    writeSaved({ words: nextWords, best: saved.best, last: nextText });
+    writeSaved({ ...saved, words: nextWords, last: nextText });
     setChosen(nextText);
     setPanel("none");
     setInk([]);
-    setResult(null);
-    setGradeError(null);
+    discardGrade();
   }
 
   function practise() {
@@ -175,33 +151,91 @@ export default function HandwritingPage() {
     writeSaved({ ...saved, words: saved.words.filter((w) => w !== word) });
   }
 
-  function nextWord() {
-    start(words[(words.indexOf(text) + 1) % words.length]);
+  async function runCheckAndSave(snap: GradeSnapshot, seq: number) {
+    let letters: string | null = null;
+    if (HANDWRITING_AI_ENABLED) {
+      if (!snap.checkPng) {
+        if (checkSeqRef.current === seq) setLetterCheck({ status: "failed" });
+      } else {
+        if (checkSeqRef.current === seq) setLetterCheck({ status: "checking" });
+        const controller = new AbortController();
+        checkAbortRef.current = { controller, keepForAlbum: snap.shouldSaveAlbum };
+        const outcome = await requestLetterCheck(
+          { text: snap.target.text, rows: snap.rows, png: snap.checkPng, written: snap.result.cells },
+          controller,
+        );
+        if (checkAbortRef.current?.controller === controller) checkAbortRef.current = null;
+        if (outcome.status === "done") letters = `${outcome.summary.ok}/${outcome.summary.total}`;
+        if (checkSeqRef.current === seq) setLetterCheck(outcome);
+      }
+    }
+    if (!snap.shouldSaveAlbum) return;
+    if (!snap.albumPng) {
+      if (checkSeqRef.current === seq) setAlbumNotice({ status: "too-large" });
+      return;
+    }
+    const savedState = await postAlbumEntry({
+      text: snap.target.text,
+      total: snap.result.total,
+      letters,
+      png: snap.albumPng,
+    });
+    if (savedState === "saved") {
+      setAlbumRefresh((n) => n + 1);
+      if (checkSeqRef.current === seq) setAlbumNotice({ status: "saved" });
+    } else if (savedState === "failed" && checkSeqRef.current === seq) {
+      setAlbumNotice({ status: "failed" });
+    }
+  }
+
+  function retryCheck() {
+    const snap = gradeSnapRef.current;
+    if (!snap || !HANDWRITING_AI_ENABLED) return;
+    if (typeof navigator !== "undefined" && !navigator.onLine) {
+      setLetterCheck({ status: "offline" });
+      return;
+    }
+    checkSeqRef.current += 1;
+    void runCheckAndSave(snap, checkSeqRef.current);
   }
 
   function grade() {
+    if (result) {
+      const retryable = letterCheck.status === "failed" || letterCheck.status === "offline" || letterCheck.status === "quota";
+      if (HANDWRITING_AI_ENABLED && retryable) retryCheck();
+      return;
+    }
     const r = scoreHandwriting(strokes, target.cells.length, penInk);
     if (!r) {
       setGradeError(NO_INK);
       return;
     }
+    const newBest = recordGradeBest(saved, text, r.total, r.stars);
     setGradeError(null);
     setResult(r);
-    if (r.stars > (saved.best[text] ?? 0)) {
-      writeSaved({ ...saved, best: { ...saved.best, [text]: r.stars } });
+    setIsNewBest(newBest);
+    setAlbumNotice({ status: "idle" });
+
+    const rows = PRACTICE_ROWS.filter((row) =>
+      r.cells.some((c) => c.row === row),
+    ) as PracticeRow[];
+    const online = typeof navigator === "undefined" || navigator.onLine;
+    const shouldSaveAlbum = online && newBest && r.total >= ALBUM_MIN_TOTAL;
+    const snap: GradeSnapshot = {
+      target,
+      rows,
+      result: r,
+      checkPng: HANDWRITING_AI_ENABLED ? renderCheckPng(target, strokes, rows) : null,
+      shouldSaveAlbum,
+      albumPng: shouldSaveAlbum ? renderAlbumPng(target, strokes, rows) : null,
+    };
+    gradeSnapRef.current = snap;
+    if (!online) {
+      setLetterCheck(HANDWRITING_AI_ENABLED ? { status: "offline" } : { status: "idle" });
+      return;
     }
-  }
-
-  function addStroke(stroke: Stroke, pen: boolean) {
-    setInk((prev) => [...prev, { stroke, pen }]);
-    setResult(null); // 글씨가 바뀌었으니 지난 점수는 지난 것
-    setGradeError(null);
-  }
-
-  function clearInk() {
-    setInk([]);
-    setResult(null);
-    setGradeError(null);
+    checkSeqRef.current += 1;
+    void runCheckAndSave(snap, checkSeqRef.current);
   }
 
   return (
@@ -227,10 +261,7 @@ export default function HandwritingPage() {
           >
             글씨 연습
           </h1>
-          <p
-            className="mt-2 text-lg font-bold"
-            style={{ fontFamily: "'Fredoka', cursive", color: "#FFD93D" }}
-          >
+          <p className="mt-2 text-lg font-bold" style={{ fontFamily: "'Fredoka', cursive", color: "#FFD93D" }}>
             아이패드 + Apple Pencil으로 바르게 써보요 ✍️
           </p>
         </header>
@@ -253,29 +284,22 @@ export default function HandwritingPage() {
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="min-w-0">
               <p className="text-xs font-bold text-white/60">연습할 글씨</p>
-              <p
-                className="truncate text-2xl font-black"
-                style={{ fontFamily: "'Fredoka', cursive" }}
-              >
+              <p className="truncate text-2xl font-black" style={{ fontFamily: "'Fredoka', cursive" }}>
                 {text}
               </p>
             </div>
             <div className="flex flex-wrap gap-2">
-              <button
-                type="button"
-                onClick={() => setPanel(panel === "list" ? "none" : "list")}
-                className={pill(panel === "list")}
-              >
+              <button type="button" onClick={() => setPanel(panel === "list" ? "none" : "list")} className={pill(panel === "list")}>
                 📋 목록
               </button>
-              <button
-                type="button"
-                onClick={() => setPanel(panel === "input" ? "none" : "input")}
-                className={pill(panel === "input")}
-              >
+              <button type="button" onClick={() => setPanel(panel === "input" ? "none" : "input")} className={pill(panel === "input")}>
                 ✏️ 직접 입력
               </button>
-              <button type="button" onClick={nextWord} className={pill(false)}>
+              <button
+                type="button"
+                onClick={() => start(words[(words.indexOf(text) + 1) % words.length])}
+                className={pill(false)}
+              >
                 ➡️ 다음 글씨
               </button>
             </div>
@@ -289,11 +313,7 @@ export default function HandwritingPage() {
                   <div className="flex flex-wrap gap-2">
                     {saved.words.map((word) => (
                       <span key={word} className="flex items-center gap-1">
-                        <button
-                          type="button"
-                          onClick={() => start(word)}
-                          className={pill(word === text)}
-                        >
+                        <button type="button" onClick={() => start(word)} className={pill(word === text)}>
                           {word}
                         </button>
                         <button
@@ -309,17 +329,12 @@ export default function HandwritingPage() {
                   </div>
                 </div>
               )}
-              {TIERS.map(({ tier, label }) => (
+              {HANDWRITING_TIERS.map(({ tier, label }) => (
                 <div key={tier}>
                   <p className="mb-2 text-xs font-bold text-white/60">{label}</p>
                   <div className="flex flex-wrap gap-2">
                     {DICTATION_BANK[tier].map((entry) => (
-                      <button
-                        key={entry.word}
-                        type="button"
-                        onClick={() => start(entry.word)}
-                        className={pill(entry.word === text)}
-                      >
+                      <button key={entry.word} type="button" onClick={() => start(entry.word)} className={pill(entry.word === text)}>
                         {entry.word}
                       </button>
                     ))}
@@ -365,7 +380,11 @@ export default function HandwritingPage() {
             target={target}
             strokes={strokes}
             result={result}
-            onStroke={addStroke}
+            check={letterCheck.status === "done" ? letterCheck.summary : null}
+            onStroke={(stroke, pen) => {
+              setInk((prev) => [...prev, { stroke, pen }]);
+              discardGrade();
+            }}
             onPenSeen={() => setPenSeen(true)}
           />
         </section>
@@ -375,7 +394,7 @@ export default function HandwritingPage() {
             type="button"
             onClick={() => {
               setInk((prev) => prev.slice(0, -1));
-              setResult(null);
+              discardGrade();
             }}
             disabled={ink.length === 0}
             className={`${pill(false)} disabled:opacity-40 disabled:hover:scale-100`}
@@ -384,7 +403,10 @@ export default function HandwritingPage() {
           </button>
           <button
             type="button"
-            onClick={clearInk}
+            onClick={() => {
+              setInk([]);
+              discardGrade();
+            }}
             disabled={ink.length === 0}
             className={`${pill(false)} disabled:opacity-40 disabled:hover:scale-100`}
           >
@@ -398,58 +420,32 @@ export default function HandwritingPage() {
           >
             ✅ 채점 받기
           </button>
+          <button type="button" onClick={() => setAlbumToggle(!showAlbum)} className={pill(showAlbum)}>
+            🖼 내 글씨 앨범
+          </button>
         </div>
         {gradeError && (
           <p className="mt-3 text-center text-sm font-bold text-[#FFB3C9]">😅 {gradeError}</p>
         )}
 
-        {/* ---------- 결과 ---------- */}
+        {showAlbum && (
+          <AlbumPanel
+            gallery={gallery}
+            refreshKey={albumRefresh}
+            onClose={() => setAlbumToggle(false)}
+          />
+        )}
+
         {result && (
-          <section
-            className="mt-6 rounded-3xl border-2 bg-white/5 p-6"
-            style={{ borderColor: `${ACCENT}50` }}
-          >
-            <p
-              className="text-center text-2xl font-black"
-              style={{ fontFamily: "'Fredoka', cursive" }}
-            >
-              {STARS[result.stars]} {CHEER[result.stars]}
-            </p>
-            <p className="mt-1 text-center text-sm font-bold text-white/70">
-              {result.total}점{best ? ` · 내 최고 ${STARS[best]}` : ""}
-            </p>
-            <ul className="mt-4 space-y-2">
-              {CRITERIA.map(({ key, label }) => {
-                const value = result.criteria[key];
-                return (
-                  <li key={key} className="flex items-center gap-3">
-                    <span className="w-20 shrink-0 text-sm font-bold">{label}</span>
-                    {value === null ? (
-                      <span className="text-xs font-bold text-white/60">
-                        🖊 Apple Pencil이 필요해요
-                      </span>
-                    ) : (
-                      <>
-                        <div className="h-3 flex-1 overflow-hidden rounded-full bg-black/40">
-                          <div
-                            className="h-full rounded-full"
-                            style={{ width: `${value}%`, background: frameColor(value) }}
-                          />
-                        </div>
-                        <span className="w-8 text-right font-mono text-sm">{value}</span>
-                      </>
-                    )}
-                  </li>
-                );
-              })}
-            </ul>
-            <p
-              className="mt-4 rounded-2xl border border-white/10 bg-black/30 px-4 py-3 text-center text-sm font-bold"
-              style={{ color: ACCENT }}
-            >
-              {result.tip}
-            </p>
-          </section>
+          <ScoreCard
+            result={result}
+            bestStars={best}
+            isNewBest={isNewBest}
+            aiEnabled={HANDWRITING_AI_ENABLED}
+            letterCheck={letterCheck}
+            onRetryCheck={retryCheck}
+            albumNotice={albumNotice}
+          />
         )}
       </main>
     </div>
