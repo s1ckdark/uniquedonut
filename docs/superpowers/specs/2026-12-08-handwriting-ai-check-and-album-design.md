@@ -1,27 +1,28 @@
 # Handwriting: AI letter check + writing album — Design
 
-**Date:** 2026-12-08
-**Status:** Approved (Dave: "진행하자", 2026-12-08). The three choices in
-"Decisions" were asked and not answered, so each was presented as the
-recommended option; Dave approved the design with them.
+**Date:** 2026-12-08 (revised 2026-12-09: AI letter accuracy integrated into final score & album gate)
+**Status:** Approved (Dave: "진행하자", 2026-12-08; revised scoring & album gate approved "응 진행해줘", 2026-12-09).
 **Route:** extends `/handwriting` (see `2026-12-08-handwriting-design.md`).
 Two new things on top of the form scoring that already exists:
 
 1. **AI 글자 확인** — Cloudflare Workers AI looks at the sheet and says, per
-   cell, whether the letter written there is the model letter.
-2. **글씨 앨범** — a new best score is kept as a picture of the sheet, in
-   D1, under a private gallery key, so it can be looked at later and on
-   another device.
+   cell, whether the letter written there is the model letter, scaling the
+   final score by letter accuracy (`Math.round(formTotal * (ok / total))`).
+2. **글씨 앨범** — a verified new best score (`total >= 65`) is kept as a
+   picture of the sheet, in D1, under a private gallery key, so it can be
+   looked at later and on another device.
 
 ## Goal
 
-Gino writes, taps `✅ 채점 받기`, and gets what he gets today — the four
-form scores, stars and one tip, instantly. Then, a few seconds later, the
-sheet tells him which letters came out right. His best writing of each word
-is kept as a picture in an album that Dave can open from any device.
+Gino writes, taps `✅ 채점 받기`, and sees his four form criteria bars
+instantly while AI checks whether the letters match the model. A few seconds
+later, the sheet confirms the final score (`formTotal × ok / total`), stars,
+and per-cell ✓/✗ badges. His verified best writing of each word is kept as a
+picture in an album that Dave can open from any device.
 
-The form score stays the score. The AI result is advice, never a number the
-stars depend on.
+Wrong letters (such as `+` marks or scribbles that score high on line
+straightness) can no longer earn high stars or overwrite a real word in the
+album.
 
 ## Non-goals
 
@@ -56,30 +57,46 @@ schema, 20 calls, about 120 neurons.
 
 ## Flow
 
-`✅ 채점 받기`:
+`✅ 채점 받기` when `HANDWRITING_AI_ENABLED` is `true`:
 
-1. `scoreHandwriting` runs on the device. Result card, stars and tip appear
-   at once — exactly as today.
-2. New best: `total` is higher than `bestTotal[text]` (or there is none).
-   The page records it and shows `🏆 최고 점수!`.
-3. AI letter check (only when `HANDWRITING_AI_ENABLED` and the device is
-   online): a paper image of the sheet is sent to `POST
-   /api/handwriting/check`. The `🔤 글자` row says it is checking.
-4. Album save, once the letter check has finished or failed (or at once
-   when step 3 was skipped): if this grade was a new best and `total ≥
-   ALBUM_MIN_TOTAL`, the picture goes to `POST /api/handwriting/album`.
+1. `scoreHandwriting` runs on the device. The four form criteria bars appear
+   at once. While online, the top score header says `🔍 글자를 확인하고 있어요…`
+   with `형태 {formTotal}점` (no stars, no `bestTotal` update, no album save
+   yet), and the `🔤 글자` row says it is checking.
+2. A paper image of the sheet is sent to `POST /api/handwriting/check` (the
+   album PNG is also rendered synchronously at grade time so switching words
+   mid-flight cannot lose a qualifying picture).
+3. When the AI check succeeds:
+   - `combineScore(formTotal, summary)` computes `finalTotal = Math.round(formTotal * (ok / total))`
+     and `stars = starsFor(finalTotal)`.
+   - `effectiveTip(formTip, summary)` replaces praise (or `ok === 0`) with
+     `"본보기 글자와 같은 모양으로 써보세요 ✏️"` so wrong letters are never
+     praised.
+   - New best: `finalTotal` is higher than the latest stored `bestTotal[text]`
+     (or there is none). The page records `best` / `bestTotal` and shows
+     `🏆 최고 점수!`.
+   - If `newBest` and `finalTotal ≥ ALBUM_MIN_TOTAL (65)`, the captured
+     picture goes to `POST /api/handwriting/album` with `letters: "ok/total"`.
+4. When the AI check fails, hits quota, or the device is offline:
+   - The card falls back to showing the provisional form score (`형태 {formTotal}점 (임시)`)
+     and stars with the note `글자 확인이 끝나야 최고 기록과 앨범에 남아요`.
+   - `best` / `bestTotal` is NOT updated and nothing is saved to the album.
+   - Tapping `다시 확인` (or grading the same ink again) retries the AI check;
+     when it succeeds, step 3 runs and updates best/album normally.
+
+When `HANDWRITING_AI_ENABLED` is `false`: form score, stars, `bestTotal`, and
+album save (`≥ 65`) run immediately as a kill-switch fallback without AI.
 
 Rules:
 
-- Grading the same ink again reuses a finished letter result. A failed one
-  is tried again by `다시 확인` or by grading again. Any new stroke, undo,
-  clear or word change discards it.
+- Grading the same ink again reuses a finished letter result. A failed,
+  quota-blocked, or offline one is tried again by `다시 확인` or by grading
+  again. Any new stroke, undo, clear or word change discards it.
 - A letter response that arrives after the ink or the word has changed is
-  ignored (sequence number).
-- The album save is not cancelled by moving to another word: the picture is
-  taken at grade time, so the best writing is not lost while the AI is slow.
-- Offline: no letter check, no album save. The local `bestTotal` is still
-  recorded. Nothing is queued.
+  ignored for UI updates (sequence number), while `bestTotal` and album save
+  still complete for the graded word if the AI succeeded and qualified.
+- Offline: no letter check, no `bestTotal` update, no album save. Nothing is
+  queued.
 
 ## Paper image
 
@@ -165,9 +182,11 @@ ok. The `🔤 글자` row shows a bar of width `ok / total` and the number
 
 - all ok: `글자도 모두 바르게 써졌어요! 🔤`
 - some wrong: `✗ 칸은 본보기와 달라요. 다시 써보세요.`
-- failed: `AI 선생님이 지금 쉬고 있어요. 형태 점수는 그대로예요.` with a
+- failed: `AI 선생님이 지금 쉬고 있어요. 형태 점수만 임시로 보여드려요.` with a
   `다시 확인` button; offline (`오프라인이라 글자를 확인할 수 없어요`) and
-  out of quota (`내일 다시 확인할 수 있어요.`) get their own line.
+  out of quota (`내일 다시 확인할 수 있어요.`) get their own line. In all
+  three provisional states, the header shows `형태 {formTotal}점 (임시)` and
+  notes `글자 확인이 끝나야 최고 기록과 앨범에 남아요`.
 
 The sheet marks every written cell with a small badge at its top-right
 corner: green ✓ for ok, pink ✗ for wrong.
@@ -211,9 +230,11 @@ the old one only when the new save has one.
 
 **`POST /api/handwriting/album`** `{ gallery, text, total, letters, png }`
 - Validation: `gallery` is a UUID; `text` passes `normalizeTarget`; `total`
-  is an integer 0–100; `letters` is null or `n/m`; `png` is a PNG data URL
-  within `PNG_MAX_CHARS`. `stars` is derived on the server with
-  `starsFor(total)`.
+  is an integer `ALBUM_MIN_TOTAL`–100 (65–100); `letters` is null or `n/m`
+  (when `HANDWRITING_AI_ENABLED` is `true`, `letters` must be non-null with
+  `n >= 1`, blocking unverified or all-wrong entries at the server boundary);
+  `png` is a PNG data URL within `PNG_MAX_CHARS`. `stars` is derived on the
+  server with `starsFor(total)`.
 - Limits: 30 saves per IP per hour, `ALBUM_DAILY_CAP = 300` per day,
   `ALBUM_MAX_ROWS = 5,000` rows in the whole table. A failed counter write
   does not block the save.
@@ -274,7 +295,7 @@ Logic that can be free of the DOM and React goes in `src/lib` with
 
 | File | Responsibility |
 | --- | --- |
-| `src/lib/handwriting-ai.ts` (+ test) | `CHECK_MODEL`, `CHECK_DAILY_CAP`, `CHECK_TIMEOUT_MS`, `PNG_MAX_CHARS`, `buildCheckInput`, `readCheckResult`, `summarizeLetters`, `isPngDataUrl` |
+| `src/lib/handwriting-ai.ts` (+ test) | `CHECK_MODEL`, `CHECK_DAILY_CAP`, `CHECK_TIMEOUT_MS`, `PNG_MAX_CHARS`, `buildCheckInput`, `readCheckResult`, `summarizeLetters`, `combineScore`, `effectiveTip`, `isPngDataUrl` |
 | `src/lib/handwriting-album.ts` (+ test) | `ALBUM_DAILY_CAP`, `ALBUM_MAX_ROWS`, `ALBUM_MIN_TOTAL`, `isGalleryId`, `validateAlbumEntry` |
 | `src/lib/api-guards.ts` (+ test) | `slidingWindow` (per-IP window on a caller-supplied Map), `bumpDaily(db, column, day)` (adds one to a `handwriting_days` column, answers whether the day is still under a cap) |
 | `src/lib/feature-flags.ts` (+ test) | `HANDWRITING_AI_ENABLED` |
@@ -340,6 +361,6 @@ recommendation, and Dave approved the design on that basis.
 
 | # | Question | Decision | Alternative that was not taken |
 | --- | --- | --- | --- |
-| 1 | What does the AI evaluate? | Letters only; total and stars stay the form score | Letters fold into the total as a fifth criterion: the score is final only when the AI answers, and falls back to four when it does not |
+| 1 | What does the AI evaluate? | Letter accuracy scales the final score: `Math.round(formTotal * (ok / total))`, and stars / best / album require verified AI check when AI is enabled; on failure/offline show provisional form score only (decided by Dave, 2026-12-09) | Letters advisory only (form score stays the total/stars — allowed `+` marks to score 100 and overwrite album), or hard all-ok gate |
 | 2 | Where do the pictures live? | D1, reached by a link | Browser storage on that iPad only: no routes, no gallery key, no link button |
-| 3 | What is kept? | Best picture per word, 65 points or more | Every new best (auto-increment key), or every ⭐⭐⭐ attempt |
+| 3 | What is kept? | Best verified picture per word, 65 points or more | Every new best (auto-increment key), or every ⭐⭐⭐ attempt |
