@@ -1,10 +1,9 @@
 # Handwriting: AI letter check + writing album — Design
 
 **Date:** 2026-12-08
-**Status:** PROPOSED — not yet approved. The three choices in "Open choices"
-were asked twice on 2026-12-08 and not answered; the recommended option of
-each is assumed below and marked ⚠. Nothing in this document has been
-implemented.
+**Status:** Approved (Dave: "진행하자", 2026-12-08). The three choices in
+"Decisions" were asked and not answered, so each was presented as the
+recommended option; Dave approved the design with them.
 **Route:** extends `/handwriting` (see `2026-12-08-handwriting-design.md`).
 Two new things on top of the form scoring that already exists:
 
@@ -175,8 +174,7 @@ corner: green ✓ for ok, pink ✗ for wrong.
 
 ## Album — D1
 
-⚠ **Assumed choice.** The pictures are stored in the project's existing D1
-database. Anyone holding the album's link can view it and add to it. It is
+The pictures are stored in the project's existing D1 database. Anyone holding the album's link can view it and add to it. It is
 not public, and it is not protected by a password either. Gino's writing
 goes to Dave's Cloudflare account.
 
@@ -244,7 +242,7 @@ All values go through `prepare().bind()`.
 
 ### What is kept
 
-⚠ **Assumed choice.** The best picture of each word, and only when
+The best picture of each word, and only when
 `total ≥ ALBUM_MIN_TOTAL = 65` (two stars). A first 40-point attempt is a
 new best but does not go into the album; the word appears there once it
 reaches two stars.
@@ -335,9 +333,12 @@ row. Album saving is not affected.
   feel, palm rejection, latency, cell size) and now also: whether the model's
   verdicts are right on real pencil writing.
 
-## Open choices
+## Decisions
 
-| # | Question | ⚠ Assumed | If Dave picks the other |
+Three choices were asked for and not answered. Each was presented with a
+recommendation, and Dave approved the design on that basis.
+
+| # | Question | Decision | Alternative that was not taken |
 | --- | --- | --- | --- |
 | 1 | What does the AI evaluate? | Letters only; total and stars stay the form score | Letters fold into the total as a fifth criterion: the score is final only when the AI answers, and falls back to four when it does not |
 | 2 | Where do the pictures live? | D1, reached by a link | Browser storage on that iPad only: no routes, no gallery key, no link button |
