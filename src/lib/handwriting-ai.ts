@@ -1,7 +1,10 @@
 // 글씨 연습 AI 글자 확인: 프롬프트 조립, 응답 검증, 쓴 칸 기준 요약.
 // Pure module — no DOM, no React, no Node-only globals.
 
+import { PRAISE, starsFor } from "./handwriting";
+
 export const CHECK_MODEL = "@cf/google/gemma-4-26b-a4b-it";
+export const WRONG_LETTER_TIP = "본보기 글자와 같은 모양으로 써보세요 ✏️";
 export const CHECK_DAILY_CAP = 600;
 export const CHECK_TIMEOUT_MS = 20_000;
 export const CHECK_IP_LIMIT = 12;
@@ -241,4 +244,21 @@ export function summarizeLetters(
     return { row, col, ok: isOk };
   });
   return { ok, total: written.length, cells };
+}
+
+/** 형태 총점에 글자 정답률(ok/total)을 곱해 최종 점수와 별을 정한다. */
+export function combineScore(
+  formTotal: number,
+  summary: LetterSummary,
+): { total: number; stars: 1 | 2 | 3 } {
+  if (summary.total <= 0) return { total: 0, stars: 1 };
+  const total = Math.round(formTotal * (summary.ok / summary.total));
+  return { total, stars: starsFor(total) };
+}
+
+/** 글자가 틀렸는데 칭찬 문구가 뜨거나 한 글자도 못 맞혔으면 글자 안내로 바꾼다. */
+export function effectiveTip(formTip: string, summary: LetterSummary | null): string {
+  if (!summary || summary.ok === summary.total) return formTip;
+  if (summary.ok === 0 || formTip === PRAISE) return WRONG_LETTER_TIP;
+  return formTip;
 }

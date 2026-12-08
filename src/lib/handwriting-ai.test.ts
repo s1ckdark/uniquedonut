@@ -1,11 +1,15 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { PRAISE } from "./handwriting";
 import {
   CHECK_DAILY_CAP,
   CHECK_MODEL,
   CHECK_TIMEOUT_MS,
   PNG_MAX_CHARS,
+  WRONG_LETTER_TIP,
   buildCheckInput,
+  combineScore,
+  effectiveTip,
   isPngDataUrl,
   pngDataUrlToBytes,
   readCheckResult,
@@ -208,4 +212,22 @@ test("summarizeLetters: counts only written cells, treats empty/missing on inked
   );
   assert.equal(allOk.ok, 2);
   assert.equal(allOk.total, 2);
+});
+
+test("combineScore: scales form total by letter accuracy and recomputes stars", () => {
+  const mk = (ok: number, total: number) => ({ ok, total, cells: [] });
+  assert.deepEqual(combineScore(90, mk(2, 2)), { total: 90, stars: 3 });
+  assert.deepEqual(combineScore(90, mk(1, 2)), { total: 45, stars: 1 });
+  assert.deepEqual(combineScore(100, mk(0, 2)), { total: 0, stars: 1 });
+  assert.deepEqual(combineScore(92, mk(8, 9)), { total: 82, stars: 2 });
+  assert.deepEqual(combineScore(90, mk(0, 0)), { total: 0, stars: 1 });
+});
+
+test("effectiveTip: never praises wrong letters and falls back to form tip otherwise", () => {
+  const mk = (ok: number, total: number) => ({ ok, total, cells: [] });
+  assert.equal(effectiveTip(PRAISE, mk(2, 2)), PRAISE);
+  assert.equal(effectiveTip(PRAISE, mk(1, 2)), WRONG_LETTER_TIP);
+  assert.equal(effectiveTip("가로획은 수평으로", mk(0, 2)), WRONG_LETTER_TIP);
+  assert.equal(effectiveTip("가로획은 수평으로", mk(8, 9)), "가로획은 수평으로");
+  assert.equal(effectiveTip(PRAISE, null), PRAISE);
 });
