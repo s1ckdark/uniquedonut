@@ -123,6 +123,14 @@ export const ginoContents: GinoContent[] = [
     color: "#F4A261",
   },
   {
+    slug: "handwriting",
+    name: "글씨 연습",
+    description: "아이패드 + 펜슬으로 바르게 써보기",
+    href: "/handwriting",
+    emoji: "✍️",
+    color: "#F9C74F",
+  },
+  {
     slug: "ai-lesson",
     // 보류 중 — 보여 주는지는 src/lib/feature-flags.ts의 AI_LESSON_ENABLED가 정한다
     name: "AI 학습지",
