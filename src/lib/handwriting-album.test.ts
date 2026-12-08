@@ -47,11 +47,12 @@ test("validateAlbumEntry: accepts valid entries and derives stars from total", (
     assert.ok(r3.entry.pngBytes.length > 8);
   }
 
-  // total 65 → 2 stars, letters null
+  // total 65 → 2 stars, letters null allowed when requireLetters is false
   const r2 = validateAlbumEntry({
     gallery: UUID,
     text: "사과",
     total: 65,
+    stars: 3, // client-supplied stars ignored, derived from total
     letters: null,
     png: TINY_PNG,
   });
@@ -60,18 +61,16 @@ test("validateAlbumEntry: accepts valid entries and derives stars from total", (
     assert.equal(r2.entry.stars, 2);
     assert.equal(r2.entry.letters, null);
   }
+});
 
-  // total 40 → 1 star (even if caller tries to pass stars: 3)
-  const r1 = validateAlbumEntry({
-    gallery: UUID,
-    text: "사과",
-    total: 40,
-    stars: 3,
-    letters: null,
-    png: TINY_PNG,
-  });
-  assert.equal(r1.ok, true);
-  if (r1.ok) assert.equal(r1.entry.stars, 1);
+test("validateAlbumEntry: enforces ALBUM_MIN_TOTAL and requireLetters option", () => {
+  const base = { gallery: UUID, text: "꽃씨", total: 80, letters: "2/2", png: TINY_PNG };
+  assert.equal(validateAlbumEntry({ ...base, total: 64 }).ok, false);
+  assert.equal(validateAlbumEntry({ ...base, total: 40 }).ok, false);
+  assert.equal(validateAlbumEntry({ ...base, letters: null }, { requireLetters: true }).ok, false);
+  assert.equal(validateAlbumEntry({ ...base, letters: "0/2" }, { requireLetters: true }).ok, false);
+  assert.equal(validateAlbumEntry({ ...base, letters: "1/2" }, { requireLetters: true }).ok, true);
+  assert.equal(validateAlbumEntry({ ...base, letters: null }, { requireLetters: false }).ok, true);
 });
 
 test("validateAlbumEntry: rejects invalid gallery, text, total, letters, or png", () => {

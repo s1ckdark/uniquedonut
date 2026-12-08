@@ -55,7 +55,10 @@ function parseLetters(value: unknown): { ok: true; value: string | null } | { ok
   return { ok: true, value: `${n}/${m}` };
 }
 
-export function validateAlbumEntry(body: unknown): AlbumValidation {
+export function validateAlbumEntry(
+  body: unknown,
+  opts: { requireLetters?: boolean } = {},
+): AlbumValidation {
   if (typeof body !== "object" || body === null || Array.isArray(body)) {
     return { ok: false, error: "invalid body" };
   }
@@ -70,7 +73,7 @@ export function validateAlbumEntry(body: unknown): AlbumValidation {
   if (
     typeof b.total !== "number" ||
     !Number.isInteger(b.total) ||
-    b.total < 0 ||
+    b.total < ALBUM_MIN_TOTAL ||
     b.total > 100
   ) {
     return { ok: false, error: "invalid total" };
@@ -78,6 +81,10 @@ export function validateAlbumEntry(body: unknown): AlbumValidation {
   const letters = parseLetters(b.letters);
   if (!letters.ok) {
     return { ok: false, error: "invalid letters" };
+  }
+  // AI 글자 확인이 켜져 있으면 검증되지 않았거나 전부 틀린 글씨는 앨범에 들어오지 못한다
+  if (opts.requireLetters && (letters.value === null || letters.value.startsWith("0/"))) {
+    return { ok: false, error: "letters required" };
   }
   const pngBytes = pngDataUrlToBytes(b.png, PNG_MAX_CHARS);
   if (!pngBytes) {

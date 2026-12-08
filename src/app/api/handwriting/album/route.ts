@@ -6,6 +6,7 @@ import {
   slidingWindow,
   type D1Database,
 } from "@/lib/api-guards";
+import { HANDWRITING_AI_ENABLED } from "@/lib/feature-flags";
 import {
   ALBUM_DAILY_CAP,
   ALBUM_IP_LIMIT,
@@ -69,7 +70,7 @@ export async function POST(request: Request) {
     return Response.json({ error: "invalid JSON body" }, { status: 400 });
   }
 
-  const validated = validateAlbumEntry(body);
+  const validated = validateAlbumEntry(body, { requireLetters: HANDWRITING_AI_ENABLED });
   if (!validated.ok) {
     return Response.json({ error: validated.error }, { status: 400 });
   }
