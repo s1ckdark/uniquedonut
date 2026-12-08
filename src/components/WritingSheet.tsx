@@ -7,29 +7,26 @@ import {
   useState,
   type PointerEvent as ReactPointerEvent,
 } from "react";
+import { drawGuide, drawStroke } from "@/components/handwriting-art";
 import {
   PRACTICE_ROWS,
   SHEET_ROWS,
   TUNING,
   cellSizePx,
-  frameColor,
   strokeWidthPx,
   type HandwritingResult,
   type HandwritingTarget,
   type InkPoint,
   type Stroke,
 } from "@/lib/handwriting";
-
-const INK = "#FEFEFE";
-const GRID = "rgba(255,255,255,0.28)";
-const GUIDE = "rgba(255,255,255,0.10)";
-const MODEL = "rgba(254,254,254,0.85)";
+import type { LetterSummary } from "@/lib/handwriting-ai";
 
 interface WritingSheetProps {
   target: HandwritingTarget;
   /** 확정된 획. 실행취소·지우기는 부모가 이 목록을 바꿔서 나타낸다. */
   strokes: Stroke[];
   result: HandwritingResult | null;
+  check?: LetterSummary | null;
   onStroke: (stroke: Stroke, pen: boolean) => void;
   onPenSeen: () => void;
 }
@@ -62,84 +59,11 @@ function prepare(
   return ctx;
 }
 
-/** 획 하나를 긋는다. 점 하나면 동그라미, 둘 이상이면 점 사이를 잇는다 — 굵기는 필압. */
-function drawStroke(ctx: CanvasRenderingContext2D, s: Stroke, cell: number): void {
-  ctx.lineCap = "round";
-  ctx.lineJoin = "round";
-  if (s.length === 1) {
-    ctx.fillStyle = INK;
-    ctx.beginPath();
-    ctx.arc(s[0].x * cell, s[0].y * cell, (s[0].w * cell) / 2, 0, Math.PI * 2);
-    ctx.fill();
-    return;
-  }
-  ctx.strokeStyle = INK;
-  for (let i = 1; i < s.length; i++) {
-    ctx.beginPath();
-    ctx.moveTo(s[i - 1].x * cell, s[i - 1].y * cell);
-    ctx.lineTo(s[i].x * cell, s[i].y * cell);
-    ctx.lineWidth = ((s[i - 1].w + s[i].w) / 2) * cell;
-    ctx.stroke();
-  }
-}
-
-/** 원고지: 칸 테두리, 연습 줄의 글자 가이드, 본보기 글씨, 채점 테두리. */
-function drawGuide(
-  ctx: CanvasRenderingContext2D,
-  target: HandwritingTarget,
-  cell: number,
-  result: HandwritingResult | null,
-): void {
-  const cols = target.cells.length;
-  const w = cols * cell;
-  const h = SHEET_ROWS * cell;
-  ctx.clearRect(0, 0, w, h);
-
-  ctx.strokeStyle = GRID;
-  ctx.lineWidth = 1.5;
-  ctx.beginPath();
-  for (let c = 0; c <= cols; c++) {
-    ctx.moveTo(c * cell, 0);
-    ctx.lineTo(c * cell, h);
-  }
-  for (let r = 0; r <= SHEET_ROWS; r++) {
-    ctx.moveTo(0, r * cell);
-    ctx.lineTo(w, r * cell);
-  }
-  ctx.stroke();
-
-  // 연습 줄에는 글자가 들어갈 자리(칸의 80%)를 연하게 그린다
-  ctx.strokeStyle = GUIDE;
-  ctx.lineWidth = 1;
-  const inset = cell * 0.1;
-  ctx.beginPath();
-  for (const row of PRACTICE_ROWS) {
-    for (let c = 0; c < cols; c++) {
-      ctx.rect(c * cell + inset, row * cell + inset, cell - 2 * inset, cell - 2 * inset);
-    }
-  }
-  ctx.stroke();
-
-  ctx.fillStyle = MODEL;
-  ctx.font = `${Math.round(cell * 0.72)}px "Apple SD Gothic Neo", "Noto Sans KR", sans-serif`;
-  ctx.textAlign = "center";
-  ctx.textBaseline = "middle";
-  target.cells.forEach((ch, c) => {
-    if (ch !== " ") ctx.fillText(ch, (c + 0.5) * cell, cell * 0.54);
-  });
-
-  // 채점 결과: 쓴 칸의 자리 점수를 테두리 색으로 보여준다
-  for (const c of result?.cells ?? []) {
-    ctx.strokeStyle = frameColor(c.placement);
-    ctx.lineWidth = 4;
-    ctx.strokeRect(c.col * cell + 2, c.row * cell + 2, cell - 4, cell - 4);
-  }
-}
-
 export default function WritingSheet({
   target,
   strokes,
   result,
+  check = null,
   onStroke,
   onPenSeen,
 }: WritingSheetProps) {
@@ -165,13 +89,13 @@ export default function WritingSheet({
     return () => observer.disconnect();
   }, [cols]);
 
-  // 원고지는 글씨·크기·결과가 바뀔 때만 다시 그린다
+  // 원고지는 글씨·크기·결과·글자 배지가 바뀔 때만 다시 그린다
   useEffect(() => {
     const canvas = guideRef.current;
     if (!canvas) return;
     const ctx = prepare(canvas, width, height);
-    if (ctx) drawGuide(ctx, target, cell, result);
-  }, [target, cell, result, width, height]);
+    if (ctx) drawGuide(ctx, target, cell, result, check);
+  }, [target, cell, result, check, width, height]);
 
   // 글씨는 확정된 획 전체를 다시 그린다 (실행취소·지우기·크기 변경)
   const redrawInk = useCallback(() => {
