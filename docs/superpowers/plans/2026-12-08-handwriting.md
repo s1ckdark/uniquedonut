@@ -8,6 +8,42 @@
 
 **Tech Stack:** Next.js 16.2.2 App Router (client components), React 19 `useSyncExternalStore`, Canvas 2D, Pointer Events, `node:test` + tsx. No new dependencies.
 
+## As-built notes (2026-12-08)
+
+This plan is the record of what was planned. The code in the repo differs in the places listed here; every difference was found while running the plan's own verification.
+
+**RED under tsx.** `npm test` loads through tsx, which strips types without checking them. A missing named export therefore does not stop the file from loading — the new tests fail with `TypeError … import_handwriting.<name> is not a function`. The "Expected" lines in Tasks 2 and 4 first said `does not provide an export`. Run `npx tsc --noEmit -p tsconfig.json` after every task: `npm test` passes with type errors. The single-point case in Task 2 was typed `InkPoint[]` and passed because no point was processed, until `tsc` flagged it.
+
+**Task 3 — line-like.** `chord / arc ≥ 0.80` on its own let a shaky line escape scoring (`wavy(0.06)` has chord/arc ≈ 0.63). `TUNING` gained `lineLikeThin: 0.25`, and `shapeStroke` measures how far the points spread from the chord:
+
+```ts
+const thin = (perpMax - perpMin) / chord;
+const lineLike =
+  arc >= TUNING.lineLikeArc &&
+  (chord / arc >= TUNING.lineLikeRatio || thin <= TUNING.lineLikeThin);
+```
+
+A ㄱ-corner assertion pins that L-shapes stay excluded.
+
+**Task 3 — rounding.** `scoreLevelness` returned the raw value on the tilt-only and baseline-only paths, so the result card showed `53.33333333333334`. Every path rounds now, and a test asserts `53` and `56` (`cc3c829`).
+
+**Task 4.** `npm test` ends at 252 tests (229 + 23), not 251.
+
+**Task 5 — sheet.**
+- A tap (one point) left its dot on the canvas while committing no stroke, so "지우기" stayed disabled beside ink that could not be erased. The ink redraw is now `redrawInk`, a `useCallback` the effect calls, and `finish(a)` commits a stroke of two or more points or redraws to erase a shorter one.
+- `down` no longer ignores input while a stroke is active. A pen cannot go down while it is already down, so that state means the earlier `pointerup` was lost; `down` ends the old stroke and starts the new one instead of leaving the sheet frozen.
+- `onStroke(stroke, pen)` — see the page.
+- `useState<number>(TUNING.maxCellPx)`: `TUNING` is `as const`, so the literal `88` would type the state.
+
+**Task 5 — page.**
+- Strokes are kept as `InkMark[]` (`{ stroke, pen }`), and `grade` passes `penInk = ink.length > 0 && ink.every((mark) => mark.pen)`. The plan passed the sticky `penSeen`, which made a mouse stroke drawn after a pen stroke score on thickness, the opposite of what Step 6 expected. `penSeen` still drives the notice.
+- The notice goes off once a pen has been seen, on any device: `if (!penSeen && touch !== null) notice = touch ? PENCIL_NOTICE : DESKTOP_NOTICE`. The plan applied that rule to touch devices only, so a desktop with a pen tablet showed "굵기는 채점하지 않아요" above a scored thickness.
+- `parseSaved` keeps only `1 | 2 | 3` in `best`.
+
+**Task 5 — checks.** `needsPencil` has to read the result rows, not `document.body.innerText`: the desktop notice contains the same "Apple Pencil이 필요해요", so a body check is always true on a desktop.
+
+**Commits.** `8de6819` (Task 1), `03eeec5` (Task 2), `58ce832` (Task 3), `f185aca` (Task 4), `cc3c829` (rounding fix), `8b19195` (Task 5), `954e3d7` (Task 6).
+
 ## Global Constraints
 
 - Spec: `docs/superpowers/specs/2026-12-08-handwriting-design.md`
@@ -315,8 +351,8 @@ test("scoreHandwriting: null when nothing is written in the practice rows", () =
 
 - [ ] **Step 2: Run test to verify it fails**
 
-Run: `npm test 2>&1 | grep -E "^ℹ (tests|pass|fail)|does not provide an export"`
-Expected: `fail 1` and `does not provide an export named 'scoreHandwriting'`.
+Run: `npm test 2>&1 | grep -E "^ℹ (tests|pass|fail)|is not a function"`
+Expected: `fail 1` and `TypeError … scoreHandwriting is not a function` — tsx does not check types, so a missing export surfaces at the call (see As-built notes).
 
 - [ ] **Step 3: Write the implementation**
 
@@ -787,8 +823,8 @@ test("scoreHandwriting: cells carry no internal fields", () => {
 
 - [ ] **Step 2: Run test to verify it fails**
 
-Run: `npm test 2>&1 | grep -E "^ℹ (tests|pass|fail)|does not provide an export"`
-Expected: `fail 1` and `does not provide an export named 'FRAME_COLORS'` (the file cannot load).
+Run: `npm test 2>&1 | grep -E "^ℹ (tests|pass|fail)|is not a function"`
+Expected: `fail 7` — the seven new tests; `starsFor is not a function` and `frameColor is not a function` are among the failures (see As-built notes).
 
 - [ ] **Step 3: Write the implementation**
 
@@ -937,7 +973,7 @@ git commit -m "feat(handwriting): score thickness, total stars and tips"
 
 **Interfaces:**
 - Consumes: everything exported by `src/lib/handwriting.ts`; `DICTATION_BANK`, `DictationTier` from `src/lib/dictation`.
-- Produces: default export `WritingSheet` with props `{ target: HandwritingTarget; strokes: Stroke[]; result: HandwritingResult | null; onStroke: (stroke: Stroke) => void; onPenSeen: () => void }`; route `GET /handwriting`.
+- Produces: default export `WritingSheet` with props `{ target: HandwritingTarget; strokes: Stroke[]; result: HandwritingResult | null; onStroke: (stroke: Stroke, pen: boolean) => void; onPenSeen: () => void }`; route `GET /handwriting`. The code below is the planned version; where it differs from the repo, the As-built notes at the top say which is right.
 
 - [ ] **Step 1: Write the sheet component** — `src/components/WritingSheet.tsx`
 
@@ -974,7 +1010,7 @@ interface WritingSheetProps {
   /** 확정된 획. 실행취소·지우기는 부모가 이 목록을 바꿔서 나타낸다. */
   strokes: Stroke[];
   result: HandwritingResult | null;
-  onStroke: (stroke: Stroke) => void;
+  onStroke: (stroke: Stroke, pen: boolean) => void;
   onPenSeen: () => void;
 }
 
@@ -1738,18 +1774,20 @@ Then click the button and read the result — `browser_evaluate` (edit `LABEL` p
 ```js
 () => ({
   scoreLine: document.body.innerText.split("\n").filter((l) => /점$|점 ·/.test(l.trim())).join(" | "),
-  needsPencil: document.body.innerText.includes("Apple Pencil이 필요해요"),
+  needsPencil: [...document.querySelectorAll("li")].some((li) =>
+    li.textContent.includes("Apple Pencil이 필요해요"),
+  ),
   saved: JSON.parse(localStorage.getItem("gino-handwriting") ?? "null"),
 })
 ```
 
-Expected: `scoreLine` matches `/^100점 · 내 최고 ⭐⭐⭐$/`, `needsPencil: false` (the stroke was a pen), and `saved` is `{ words: [], best: { 꽃씨: 3 }, last: null }` — `last` is still `null` because no word was chosen yet; the page opened on the default word.
+Expected: `scoreLine` matches `/^100점 · 내 최고 ⭐⭐⭐$/`, `needsPencil: false` (the stroke was a pen — the check reads the result rows, because the desktop notice contains the same words), and `saved` is `{ words: [], best: { 꽃씨: 3 }, last: null }` — `last` is still `null` because no word was chosen yet; the page opened on the default word.
 
 - [ ] **Step 6: Undo, clear and the mouse path**
 
 `browser_evaluate` with `LABEL = "실행취소"` (the snippet from Step 5), then re-run the ink counter → Expected `{ ink: 0, gradeDisabled: true, undoDisabled: true }`.
 
-Draw the same line with `pointerType: "mouse"` (edit the snippet), grade again → Expected `needsPencil: true` and the score line still `100점`.
+Draw the same line with `pointerType: "mouse"` (edit the snippet), grade again → Expected `needsPencil: true` and the score line still `100점` (the sheet reports each stroke's pointer type — see As-built notes).
 
 Click `🧹 지우기` → ink `0`.
 
@@ -1944,7 +1982,7 @@ Expected: `errors 0 warnings 0`. If a rule fires, fix the code (not the rule) an
 - [ ] **Step 2: Tests and production build**
 
 Run: `npm test 2>&1 | grep -E "^ℹ (tests|pass|fail)|^✖"`
-Expected: `fail 0` — 229 existing + 22 new = 251 tests.
+Expected: `fail 0` — 229 existing + 23 new = 252 tests.
 
 Run (background): `npm run build 2>&1 | grep -E "Compiled|Finished TypeScript|Generating static pages using .* \(|Failed|rror|/handwriting|/gino" | tail -12`
 Expected: `✓ Compiled successfully`, `Finished TypeScript`, one `Generating static pages … (N/N)` line with equal numbers, and `○ /handwriting` in the route table.
@@ -1955,7 +1993,7 @@ In the handwriting tab draw the pen line and grade once more (Task 5 Step 5 snip
 
 - [ ] **Step 4: Wrap up**
 
-`git status --short` shows only the untracked `.mimosa/` and `.video_agent/`; `git log --oneline -8` shows the two docs commits and six feature commits on top of `3e78596`.
+`git status --short` shows only the untracked `.mimosa/` and `.video_agent/`; `git log --oneline -11` shows two docs commits, seven code commits and one docs-correction commit on top of `3e78596`.
 
 End with a summary that separates what was verified locally (unit tests, synthetic pen/mouse events in Chromium, production build) from what still needs the real iPad + Apple Pencil: pressure feel, palm rejection, pencil latency, cell size, and the pressure thresholds in `TUNING` — then ask "push할까요?" and do not push.
 

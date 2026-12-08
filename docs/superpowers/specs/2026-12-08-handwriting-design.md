@@ -70,6 +70,10 @@ so the notice follows what has been seen:
 | touch device, no pen seen yet | "🖊 Apple Pencil으로 써보세요 — 손가락으로는 그려지지 않아요" |
 | first `pen` pointerdown seen | no notice |
 
+The third row applies on every device, desktops included: a Mac with a
+pen tablet loses the notice too, so the "굵기는 채점하지 않아요" line is
+never shown above a scored thickness.
+
 The sheet accepts `pen` and `mouse` pointers only; `touch` is ignored. The
 mouse path exists for development and for Dave's desktop browser. The
 server renders no notice; the client reads `navigator.maxTouchPoints`
@@ -103,8 +107,14 @@ never flashes the desktop notice.
   CSS px). Segments are drawn incrementally while the pointer moves; a
   full redraw happens on undo, clear and resize.
 - The sheet owns the in-progress stroke and commits it through
-  `onStroke(stroke)` on pointer up; the page owns the stroke list (undo
-  pops, clear empties) and passes it back as a prop.
+  `onStroke(stroke, pen)` on pointer up; the page owns the stroke list
+  (undo pops, clear empties) and passes it back as a prop.
+- A stroke that ends with fewer than two points is not a stroke: it is
+  not committed, and the dot it left on the canvas is erased.
+- A `pointerdown` from a pen or a mouse while a stroke is still active
+  means the earlier `pointerup` was lost (a pen cannot go down while it
+  is down). The sheet ends the old stroke and starts the new one, so the
+  sheet never stops taking input.
 
 ## Scoring (`scoreHandwriting` in `src/lib/handwriting.ts`)
 
@@ -150,7 +160,11 @@ For each stroke over all of its points: `arc` is its path length, `chord`
 the start-to-end distance, `θ = atan2(|dy|, |dx|)` in degrees and
 `axisAngle = min(θ, 90 − θ)`.
 
-- **line-like** — `chord / arc ≥ 0.80` and `arc ≥ 0.25`.
+- **line-like** — `arc ≥ 0.25` and either `chord / arc ≥ 0.80` or
+  `perpendicular extent / chord ≤ 0.25`. The second clause keeps a shaky
+  line a line: its path wanders, so `chord / arc` drops, but it stays
+  thin. An L-shape (ㄱ) or a loop (ㅇ) is wide from its chord and is
+  excluded.
 - **axis line** — line-like with `axisAngle ≤ 35°`; horizontal when
   `θ ≤ 45°`, otherwise vertical. Diagonals are never judged for levelness,
   so strokes of ㅅ are not penalised.
@@ -174,6 +188,10 @@ there is none. Curves (ㅇ, the arc of ㅁ) are not judged — without knowing
 the glyph, a curve and a crooked line cannot be told apart.
 
 ### 6. 굵기 — thickness (pen only, otherwise `null`)
+
+Judged only when every committed stroke of the attempt came from a pen.
+One mouse or trackpad stroke makes the criterion `null` for that
+attempt, because its pressure is a constant and says nothing.
 
 Mid points are all points except the first and last 3 of each stroke, so
 the natural pressure ramp at touch-down and lift-off is not counted; a
@@ -220,7 +238,11 @@ interface HandwritingResult {
   total: number;
   stars: 1 | 2 | 3;
   tip: string;
-  cells: Array<{ col: number; row: number; placement: number }>; // written cells only
+  cells: Array<{                     // written cells only
+    col: number; row: number;        // where the cell is
+    placement: number;               // its 자리 score, 20–100
+    reason: "center" | "small" | "big" | "spill";
+  }>;
 }
 ```
 
@@ -275,3 +297,23 @@ count for the text is saved when it improves.
 - **On-device acceptance (Dave / Gino, iPad + Apple Pencil)** — pressure
   feel, palm rejection, pencil latency and cell size. None of this can be
   verified locally.
+
+## As-built notes (2026-12-08)
+
+The sections above describe what was built. These points changed while it
+was being built, each one found by the plan's own verification:
+
+- Line-like gained the `perpendicular extent / chord ≤ 0.25` clause.
+  With `chord / arc` alone, a shaky line (chord/arc ≈ 0.63) counted as a
+  curve and was never scored for straightness.
+- `scoreLevelness` rounds on every path. The tilt-only and baseline-only
+  paths returned raw values, and the result card showed
+  `수평 53.33333333333334`.
+- Thickness follows the strokes' pointer types, not a page-wide "a pen
+  was seen" flag. With the flag, a mouse stroke drawn after a pen stroke
+  was scored on thickness.
+- The notice rule of the table applies to desktops as well as touch
+  devices.
+- Criteria are whole numbers; `cells` carry a `reason` per cell.
+- `npm test` runs through tsx, which does not type-check. A test in the
+  plan passed for the wrong reason until `npx tsc --noEmit` flagged it.
