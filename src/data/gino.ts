@@ -124,6 +124,7 @@ export const ginoContents: GinoContent[] = [
   },
   {
     slug: "ai-lesson",
+    // 보류 중 — 보여 주는지는 src/lib/feature-flags.ts의 AI_LESSON_ENABLED가 정한다
     name: "AI 학습지",
     description: "주제를 적으면 설명과 퀴즈가 쫙!",
     href: "/ai-lesson",

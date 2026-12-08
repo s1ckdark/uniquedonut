@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { ginoContents } from "@/data/gino";
+import { visibleGinoContents } from "@/lib/feature-flags";
 import Sprinkles from "@/components/Sprinkles";
 
 export const metadata = {
@@ -41,7 +42,7 @@ export default function GinoPage() {
         </header>
 
         <div className="grid grid-cols-1 gap-5 sm:grid-cols-2">
-          {ginoContents.map((item) => (
+          {visibleGinoContents(ginoContents).map((item) => (
             <Link
               key={item.slug}
               href={item.href}
