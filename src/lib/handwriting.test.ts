@@ -1,9 +1,14 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
+  FRAME_COLORS,
+  PRAISE,
+  TIPS,
   cellSizePx,
+  frameColor,
   normalizeTarget,
   scoreHandwriting,
+  starsFor,
   strokeWidthPx,
   targetError,
   type Stroke,
@@ -73,6 +78,13 @@ const arc = (): Stroke => {
   return out;
 };
 
+/** 가로선 40점. 필압은 점 번호로 정한다. */
+const pressures = (p: (i: number) => number): Stroke => {
+  const out: Stroke = [];
+  for (let i = 0; i < 40; i++) out.push({ x: 0.2 + (0.6 * i) / 39, y: 1.5, p: p(i), w: W });
+  return out;
+};
+
 /** 결과가 있어야 하는 자리에서 null을 실패로 바꾼다. */
 function must<T>(value: T | null): T {
   assert.ok(value, "expected a result");
@@ -81,6 +93,8 @@ function must<T>(value: T | null): T {
 
 const score = (strokes: Stroke[], cols = 1, pen = true) =>
   scoreHandwriting(strokes, cols, pen);
+
+const tipOf = (s: Stroke): string => must(score([s])).tip;
 
 /** 채점 결과에서 null이 아닌 기준 점수를 꺼낸다. */
 function mustScore(
@@ -167,7 +181,7 @@ test("placement: every written cell is scored, in row-then-column order", () => 
 
 test("scoreHandwriting: null when nothing is written in the practice rows", () => {
   assert.equal(score([line(0.2, 0.5, 0.8, 0.5)]), null); // 본보기 줄
-  assert.equal(score([{ x: 0.5, y: 1.5, p: PEN, w: W }]), null); // 점 하나
+  assert.equal(score([[{ x: 0.5, y: 1.5, p: PEN, w: W }]]), null); // 점 하나
   assert.equal(score([line(0.2, 3.5, 0.8, 3.5)]), null); // 시트 아래
   assert.equal(score([]), null);
 });
@@ -206,4 +220,60 @@ test("straightness: wobbly or bowed lines score low, an arc is not judged", () =
   const corner = must(score([along([[0.2, 1.2], [0.2, 1.5], [0.8, 1.5]])]));
   assert.equal(corner.criteria.straightness, null);
   assert.equal(corner.criteria.levelness, null);
+});
+
+test("thickness: even pen pressure scores 100, a mouse gets null", () => {
+  assert.equal(mustScore([line(0.2, 1.5, 0.8, 1.5)], "thickness"), 100);
+  assert.equal(must(score([line(0.2, 1.5, 0.8, 1.5)], 1, false)).criteria.thickness, null);
+});
+
+test("thickness: faint, heavy, uneven and broken pressure each name their reason", () => {
+  assert.equal(tipOf(line(0.2, 1.5, 0.8, 1.5, 0.02)), TIPS["thickness-light"]);
+  assert.equal(tipOf(line(0.2, 1.5, 0.8, 1.5, 0.9)), TIPS["thickness-heavy"]);
+  assert.equal(tipOf(pressures((i) => (i % 2 === 0 ? 0.1 : 0.8))), TIPS["thickness-uneven"]);
+  assert.equal(tipOf(pressures((i) => (i >= 18 && i <= 20 ? 0 : 0.4))), TIPS["thickness-gaps"]);
+});
+
+test("total, stars and tip: clean pen writing is a perfect score with praise", () => {
+  const r = must(score([line(0.2, 1.5, 0.8, 1.5)]));
+  assert.equal(r.total, 100);
+  assert.equal(r.stars, 3);
+  assert.equal(r.tip, PRAISE);
+});
+
+test("tip and total: weakest criterion speaks, the total averages what was scored", () => {
+  const wide = must(score([line(0.05, 1.5, 0.95, 1.5)]));
+  assert.equal(wide.tip, TIPS["placement-big"]);
+  assert.equal(wide.total, 98);
+  assert.equal(wide.stars, 3);
+
+  // 마우스로 쓰면 굵기를 빼고 평균한다
+  const mouse = must(score([line(0.2, 1.5, 0.8, 1.5)], 1, false));
+  assert.equal(mouse.total, 100);
+  assert.equal(mouse.stars, 3);
+});
+
+test("starsFor: 85 and up is three stars, 65 and up is two", () => {
+  assert.equal(starsFor(100), 3);
+  assert.equal(starsFor(85), 3);
+  assert.equal(starsFor(84), 2);
+  assert.equal(starsFor(65), 2);
+  assert.equal(starsFor(64), 1);
+});
+
+test("frameColor: green from 80, yellow from 55, red below", () => {
+  assert.equal(frameColor(100), FRAME_COLORS.good);
+  assert.equal(frameColor(80), FRAME_COLORS.good);
+  assert.equal(frameColor(79), FRAME_COLORS.check);
+  assert.equal(frameColor(55), FRAME_COLORS.check);
+  assert.equal(frameColor(54), FRAME_COLORS.miss);
+});
+
+test("scoreHandwriting: cells carry no internal fields", () => {
+  assert.deepEqual(Object.keys(must(score([box(0, 1)])).cells[0]).sort(), [
+    "col",
+    "placement",
+    "reason",
+    "row",
+  ]);
 });

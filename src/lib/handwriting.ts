@@ -124,6 +124,37 @@ export interface HandwritingResult {
   cells: ScoredCell[]; // 글씨가 있는 칸만
 }
 
+export const TIPS: Record<TipReason, string> = {
+  "thickness-light": "조금 더 힘주어 써보요 💪",
+  "thickness-heavy": "살살, 보드랍게 써보세요 🪶",
+  "thickness-uneven": "끝까지 같은 힘으로 써보요",
+  "thickness-gaps": "선이 끊기지 않게 이어서 써보요",
+  levelness: "가로획은 수평으로, 세로획은 곧게 세워서 써보요 📏",
+  straightness: "선을 한 번에 쓱 곧게 그어요 ✏️",
+  "placement-center": "글자가 칸 가운데에 오게 써보요 🏠",
+  "placement-small": "칸에 꽉 차게 큼직하게 써보요",
+  "placement-big": "칸 안에 들어오게 조금 작게 써보요",
+  "placement-spill": "선이 칸 밖으로 나가지 않게 조심해요",
+};
+
+/** 모든 기준이 praiseAt 이상일 때 드리는 한 마디. */
+export const PRAISE = "네 기준 모두 반짝반짝! 이대로 써보요 ✨";
+
+export const FRAME_COLORS = { good: "#6BCB77", check: "#FFD93D", miss: "#FF6B9D" } as const;
+
+/** 칸 테두리 색: 자리 점수가 80 이상이면 초록, 55 이상이면 노랑, 아니면 빨강. */
+export function frameColor(placement: number): string {
+  return placement >= 80
+    ? FRAME_COLORS.good
+    : placement >= 55
+      ? FRAME_COLORS.check
+      : FRAME_COLORS.miss;
+}
+
+export function starsFor(total: number): 1 | 2 | 3 {
+  return total >= TUNING.stars3 ? 3 : total >= TUNING.stars2 ? 2 : 1;
+}
+
 const GOOD = 100;
 const BAD = 20;
 const clampScore = (v: number): number => Math.max(BAD, Math.min(GOOD, v));
@@ -299,11 +330,83 @@ export function scoreHandwriting(
   const shapes = strokes.map(shapeStroke).filter((s): s is StrokeShape => s !== null);
   const levelness = scoreLevelness(shapes, cells);
   const straightness = scoreStraightness(shapes);
-  return {
-    criteria: { thickness: null, levelness, straightness, placement },
-    total: placement,
-    stars: 1,
-    tip: "",
-    cells,
+  const thickness = penUsed ? scoreThickness(strokes) : null;
+  const criteria: Criteria = {
+    thickness: thickness?.score ?? null,
+    levelness,
+    straightness,
+    placement,
   };
+  const scored = [
+    criteria.thickness,
+    criteria.levelness,
+    criteria.straightness,
+    criteria.placement,
+  ].filter((v): v is number => v !== null);
+  const total = Math.round(mean(scored));
+  return {
+    criteria,
+    total,
+    stars: starsFor(total),
+    tip: pickTip(criteria, thickness?.reason, cells),
+    cells: cells.map((c) => ({
+      col: c.col,
+      row: c.row,
+      placement: c.placement,
+      reason: c.reason,
+    })),
+  };
+}
+
+/** 굵기: 필압의 수준·고른 정도·끊김. 시작·끝 3점은 뗀다 — 닿고 들어올릴 때 필압은 자연스럽게 오르내린다. */
+function scoreThickness(strokes: Stroke[]): { score: number; reason: ThicknessReason } {
+  const mid: number[] = [];
+  for (const s of strokes) {
+    const inner = s.length <= 6 ? s : s.slice(3, -3);
+    for (const q of inner) mid.push(q.p);
+  }
+  const m = mean(mid);
+  const cv = m > 0 ? stddev(mid) / m : Infinity;
+  const gaps = mid.filter((p) => p < TUNING.gapPressure).length / mid.length;
+  const level = band(
+    m,
+    TUNING.pressureOkLo,
+    TUNING.pressureOkHi,
+    TUNING.pressureBadLo,
+    TUNING.pressureBadHi,
+  );
+  const consistency = down(cv, TUNING.cvFree, TUNING.cvBad);
+  const broken = down(gaps, TUNING.gapFree, TUNING.gapBad);
+  const score = Math.round(0.4 * level + 0.4 * consistency + 0.2 * broken);
+  const reason: ThicknessReason =
+    level <= consistency && level <= broken
+      ? m < TUNING.pressureOkLo
+        ? "light"
+        : "heavy"
+      : consistency <= broken
+        ? "uneven"
+        : "gaps";
+  return { score, reason };
+}
+
+/** 가장 낮은 기준의 조언. 동점이면 굵기 → 수평 → 직선 → 자리 순. */
+function pickTip(
+  criteria: Criteria,
+  thicknessReason: ThicknessReason | undefined,
+  cells: ScoredCellWithY[],
+): string {
+  const ranked: Array<{ score: number; reason: TipReason }> = [
+    { score: criteria.thickness ?? GOOD, reason: `thickness-${thicknessReason ?? "uneven"}` },
+    { score: criteria.levelness ?? GOOD, reason: "levelness" },
+    { score: criteria.straightness ?? GOOD, reason: "straightness" },
+    { score: criteria.placement, reason: "placement-center" },
+  ];
+  const lowest = ranked.reduce((a, b) => (b.score < a.score ? b : a));
+  if (lowest.score >= TUNING.praiseAt) return PRAISE;
+  if (lowest.reason === "placement-center") {
+    // 여러 칸이라면 가장 낮은 칸의 이유를 말한다
+    const worst = cells.reduce((a, b) => (b.placement < a.placement ? b : a));
+    return TIPS[`placement-${worst.reason}`];
+  }
+  return TIPS[lowest.reason];
 }
