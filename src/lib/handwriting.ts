@@ -88,6 +88,22 @@ export function strokeWidthPx(p: number): number {
   return TUNING.minWidth + (TUNING.maxWidth - TUNING.minWidth) * p;
 }
 
+/**
+ * 글씨 입력으로 받을 포인터인지 판정한다.
+ * - 터치(손가락·손바닥)는 항상 거절한다.
+ * - 아이패드 같은 터치 기기이거나 펜슬을 한 번이라도 쓴 세션에서는
+ *   사파리가 터치 옆에서 합성하는 "mouse" 이벤트까지 막기 위해 "pen"만 받는다.
+ */
+export function shouldAcceptPointer(
+  pointerType: string,
+  touchDevice: boolean,
+  penSeen: boolean,
+): boolean {
+  if (pointerType === "pen") return true;
+  if (pointerType === "touch") return false;
+  return !touchDevice && !penSeen && pointerType === "mouse";
+}
+
 export type PlacementReason = "center" | "small" | "big" | "spill";
 export type ThicknessReason = "light" | "heavy" | "uneven" | "gaps";
 export type TipReason =

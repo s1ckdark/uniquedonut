@@ -8,6 +8,7 @@ import {
   frameColor,
   normalizeTarget,
   scoreHandwriting,
+  shouldAcceptPointer,
   starsFor,
   strokeWidthPx,
   targetError,
@@ -282,4 +283,18 @@ test("scoreHandwriting: cells carry no internal fields", () => {
     "reason",
     "row",
   ]);
+});
+
+test("shouldAcceptPointer: rejects touch and locks touch devices or post-pen sessions to pen only", () => {
+  assert.equal(shouldAcceptPointer("pen", true, false), true);
+  assert.equal(shouldAcceptPointer("pen", true, true), true);
+  assert.equal(shouldAcceptPointer("pen", false, false), true);
+
+  assert.equal(shouldAcceptPointer("touch", true, false), false);
+  assert.equal(shouldAcceptPointer("touch", true, true), false);
+  assert.equal(shouldAcceptPointer("touch", false, false), false);
+
+  assert.equal(shouldAcceptPointer("mouse", false, false), true);
+  assert.equal(shouldAcceptPointer("mouse", true, false), false);
+  assert.equal(shouldAcceptPointer("mouse", false, true), false);
 });

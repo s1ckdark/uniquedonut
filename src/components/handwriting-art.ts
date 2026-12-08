@@ -8,6 +8,7 @@ import {
   frameColor,
   type HandwritingResult,
   type HandwritingTarget,
+  type InkPoint,
   type Stroke,
 } from "@/lib/handwriting";
 import {
@@ -46,6 +47,37 @@ const CHECK_CELL_PX = 96;
 const ALBUM_CELL_PRIMARY = 160;
 const ALBUM_CELL_FALLBACK = 112;
 
+/** 점 하나를 찍는다. */
+export function drawDot(
+  ctx: CanvasRenderingContext2D,
+  q: InkPoint,
+  cell: number,
+  color: string = SCREEN_PALETTE.ink,
+): void {
+  ctx.fillStyle = color;
+  ctx.beginPath();
+  ctx.arc(q.x * cell, q.y * cell, (q.w * cell) / 2, 0, Math.PI * 2);
+  ctx.fill();
+}
+
+/** 두 점 사이를 필압 굵기로 잇는다. 실시간 pointermove에서 배열 할당 없이 바로 쓴다. */
+export function drawSegment(
+  ctx: CanvasRenderingContext2D,
+  from: InkPoint,
+  to: InkPoint,
+  cell: number,
+  color: string = SCREEN_PALETTE.ink,
+): void {
+  ctx.lineCap = "round";
+  ctx.lineJoin = "round";
+  ctx.strokeStyle = color;
+  ctx.lineWidth = ((from.w + to.w) / 2) * cell;
+  ctx.beginPath();
+  ctx.moveTo(from.x * cell, from.y * cell);
+  ctx.lineTo(to.x * cell, to.y * cell);
+  ctx.stroke();
+}
+
 /** 획 하나를 긋는다. 점 하나면 동그라미, 둘 이상이면 점 사이를 잇는다 — 굵기는 필압. */
 export function drawStroke(
   ctx: CanvasRenderingContext2D,
@@ -53,15 +85,13 @@ export function drawStroke(
   cell: number,
   color: string = SCREEN_PALETTE.ink,
 ): void {
-  ctx.lineCap = "round";
-  ctx.lineJoin = "round";
+  if (s.length === 0) return;
   if (s.length === 1) {
-    ctx.fillStyle = color;
-    ctx.beginPath();
-    ctx.arc(s[0].x * cell, s[0].y * cell, (s[0].w * cell) / 2, 0, Math.PI * 2);
-    ctx.fill();
+    drawDot(ctx, s[0], cell, color);
     return;
   }
+  ctx.lineCap = "round";
+  ctx.lineJoin = "round";
   ctx.strokeStyle = color;
   for (let i = 1; i < s.length; i++) {
     ctx.beginPath();
