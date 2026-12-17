@@ -1,6 +1,25 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { describeWeather, buildPrompt } from "./weather";
+import {
+  buildPrompt,
+  describeWeather,
+  parseGenerateBody,
+  parseWeather,
+} from "./weather";
+
+// 모든 유료 provider가 받는 프롬프트. 바뀌면 안 된다 — 키가 없어서 결과를 다시 검증할 수 없다.
+const SHARED_PROMPT_SEOUL = `Present a clear, 45° top-down view of a vertical (9:16) isometric miniature 3D cartoon scene, highlighting iconic landmarks centered in the composition to showcase precise and delicate modeling.
+
+The scene features soft, refined textures with realistic PBR materials and gentle, lifelike lighting and shadow effects. Weather elements are creatively integrated into the urban architecture, establishing a dynamic interaction between the city's landscape and atmospheric conditions, creating an immersive weather ambiance.
+
+Use a clean, unified composition with minimalistic aesthetics and a soft, solid-colored background that highlights the main content. The overall visual style is fresh and soothing.
+
+Display a prominent weather icon at the top-center, with the date (x-small text) and temperature range (medium text) beneath it. The city name (large text) is positioned directly above the weather icon. The weather information has no background and can subtly overlap with the buildings.
+
+The text should match the input city's native language.
+Please retrieve current weather conditions for the specified city before rendering.
+
+City name: 서울`;
 
 test("describeWeather: clear sky (code 0)", () => {
   assert.equal(describeWeather(0), "clear sky");
@@ -56,4 +75,65 @@ test("buildPrompt without weather data omits the weather clause cleanly", () => 
     !prompt.toLowerCase().includes("current weather to render"),
     "no weather clause when weather is missing",
   );
+});
+
+test("buildPrompt: shared prompt is byte-identical to the pre-change template", () => {
+  assert.equal(buildPrompt("서울"), SHARED_PROMPT_SEOUL);
+  assert.equal(
+    buildPrompt("서울", { tempMinC: 1, tempMaxC: 2, wmoCode: 0 }),
+    `${SHARED_PROMPT_SEOUL}\n\nCurrent weather to render: clear sky (1–2°C)`,
+  );
+});
+
+test("buildPrompt: a dollar sign in the city name is inserted literally", () => {
+  assert.ok(buildPrompt("Cusco$&").endsWith("City name: Cusco$&"));
+});
+
+test("parseWeather: reads code, temps and the city-local date", () => {
+  assert.deepEqual(
+    parseWeather({
+      current: { weather_code: 63 },
+      daily: { time: ["2026-12-17"], temperature_2m_max: [5.6], temperature_2m_min: [2.7] },
+    }),
+    { wmoCode: 63, tempMaxC: 5.6, tempMinC: 2.7, date: "2026-12-17" },
+  );
+});
+
+test("parseWeather: omits date when missing or malformed, keeps the zero fallbacks", () => {
+  const base = {
+    current: { weather_code: 1 },
+    daily: { temperature_2m_max: [5], temperature_2m_min: [1] },
+  };
+  assert.deepEqual(parseWeather(base), { wmoCode: 1, tempMaxC: 5, tempMinC: 1 });
+  assert.deepEqual(
+    parseWeather({ ...base, daily: { ...base.daily, time: ["17.12.2026"] } }),
+    { wmoCode: 1, tempMaxC: 5, tempMinC: 1 },
+  );
+  assert.deepEqual(parseWeather({}), { wmoCode: 0, tempMaxC: 0, tempMinC: 0 });
+  assert.deepEqual(parseWeather(null), { wmoCode: 0, tempMaxC: 0, tempMinC: 0 });
+});
+
+test("parseGenerateBody: trims the city and keeps valid coordinates", () => {
+  assert.deepEqual(parseGenerateBody({ city: "  서울 ", lat: 37.57, lon: 126.98 }), {
+    city: "서울",
+    lat: 37.57,
+    lon: 126.98,
+  });
+});
+
+test("parseGenerateBody: drops out-of-range, non-numeric or half-given coordinates", () => {
+  assert.deepEqual(parseGenerateBody({ city: "Paris", lat: 91, lon: 2.35 }), { city: "Paris" });
+  assert.deepEqual(parseGenerateBody({ city: "Paris", lat: "48.85" }), { city: "Paris" });
+  assert.deepEqual(parseGenerateBody({ city: "Paris", lat: 48.85 }), { city: "Paris" });
+  assert.deepEqual(parseGenerateBody({ city: "Paris" }), { city: "Paris" });
+});
+
+test("parseGenerateBody: rejects a missing, blank, oversized or control-character city", () => {
+  assert.equal(parseGenerateBody({}), null);
+  assert.equal(parseGenerateBody({ city: "   " }), null);
+  assert.equal(parseGenerateBody({ city: 42 }), null);
+  assert.equal(parseGenerateBody({ city: "x".repeat(81) }), null);
+  assert.equal(parseGenerateBody({ city: "서울\u0000" }), null);
+  assert.equal(parseGenerateBody(null), null);
+  assert.equal(parseGenerateBody(["서울"]), null);
 });
