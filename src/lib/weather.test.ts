@@ -154,7 +154,7 @@ test("describeWeatherScene: maps representative WMO codes to visual scenes", () 
 
 test("weatherNegation: forbids only the precipitation the code does not call for", () => {
   assert.equal(weatherNegation(0), "Do not show rain, falling snow or snow on the ground.");
-  assert.equal(weatherNegation(63), "Do not show snow.");
+  assert.equal(weatherNegation(63), "Do not show snow, snow-covered roofs or falling snowflakes.");
   assert.equal(weatherNegation(75), "Do not show rain or thunderstorms.");
 });
 

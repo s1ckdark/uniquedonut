@@ -97,7 +97,7 @@ export function describeWeatherScene(wmoCode: number): string {
 
 /** Tell the image model which precipitation NOT to draw for this code. */
 export function weatherNegation(wmoCode: number): string {
-  if (RAIN_CODES.has(wmoCode)) return "Do not show snow.";
+  if (RAIN_CODES.has(wmoCode)) return "Do not show snow, snow-covered roofs or falling snowflakes.";
   if (SNOW_CODES.has(wmoCode)) return "Do not show rain or thunderstorms.";
   return "Do not show rain, falling snow or snow on the ground.";
 }
