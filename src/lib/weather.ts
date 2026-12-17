@@ -102,6 +102,19 @@ export function weatherNegation(wmoCode: number): string {
   return "Do not show rain, falling snow or snow on the ground.";
 }
 
+/** 오버레이용 날씨 이모지. 코드 포인트로 쓴다(변형 선택자가 빠지지 않게). */
+export function weatherEmoji(wmoCode: number): string {
+  if (wmoCode === 0) return "\u2600\uFE0F"; // ☀️
+  if (wmoCode === 1) return "\uD83C\uDF24\uFE0F"; // 🌤️
+  if (wmoCode === 2) return "\u26C5"; // ⛅
+  if (wmoCode === 3) return "\u2601\uFE0F"; // ☁️
+  if (wmoCode === 45 || wmoCode === 48) return "\uD83C\uDF2B\uFE0F"; // 🌫️
+  if (wmoCode >= 51 && wmoCode <= 55) return "\uD83C\uDF26\uFE0F"; // 🌦️
+  if (RAIN_CODES.has(wmoCode)) return wmoCode >= 95 ? "\u26C8\uFE0F" : "\uD83C\uDF27\uFE0F"; // ⛈️ / 🌧️
+  if (SNOW_CODES.has(wmoCode)) return "\uD83C\uDF28\uFE0F"; // 🌨️
+  return "\uD83C\uDF24\uFE0F"; // 🌤️
+}
+
 // 장면 세 문단 — 두 프롬프트(공통·Cloudflare)가 그대로 공유한다.
 const SCENE_BLOCK = `Present a clear, 45° top-down view of a vertical (9:16) isometric miniature 3D cartoon scene, highlighting iconic landmarks centered in the composition to showcase precise and delicate modeling.
 
@@ -163,6 +176,19 @@ const CONTROL_CHARS = /[\u0000-\u001f\u007f]/;
 
 function isCoord(value: unknown, min: number, max: number): value is number {
   return typeof value === "number" && Number.isFinite(value) && value >= min && value <= max;
+}
+
+/** YYYY-MM-DD을 로캘의 날짜("12월 17일")로. UTC 자정은 KST에서 하루 전으로
+ *  밀리므로 UTC 정오로 읽는다. 날짜·로캘이 아니면 null. */
+export function formatWeatherDate(date: string, locale: string): string | null {
+  if (!ISO_DATE.test(date)) return null;
+  const noon = new Date(`${date}T12:00:00Z`);
+  if (Number.isNaN(noon.getTime())) return null;
+  try {
+    return new Intl.DateTimeFormat(locale, { month: "long", day: "numeric", timeZone: "UTC" }).format(noon);
+  } catch {
+    return null;
+  }
 }
 
 /** /api/weather/generate 본문 검증. 도시명은 1-80자(제어문자 불가), 좌표는

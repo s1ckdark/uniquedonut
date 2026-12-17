@@ -5,8 +5,10 @@ import {
   buildPrompt,
   describeWeather,
   describeWeatherScene,
+  formatWeatherDate,
   parseGenerateBody,
   parseWeather,
+  weatherEmoji,
   weatherNegation,
 } from "./weather";
 
@@ -184,4 +186,30 @@ test("buildCfPrompt: without weather falls back to mild clear weather", () => {
 test("buildCfPrompt: shares the three scene paragraphs with the default prompt", () => {
   const sceneOf = (text: string) => text.split("\n\n").slice(0, 3).join("\n\n");
   assert.equal(sceneOf(buildCfPrompt("서울")), sceneOf(buildPrompt("서울")));
+});
+
+test("weatherEmoji: one emoji per weather family, in code-point form", () => {
+  assert.equal(weatherEmoji(0), "\u2600\uFE0F"); // ☀️
+  assert.equal(weatherEmoji(1), "\uD83C\uDF24\uFE0F"); // 🌤️
+  assert.equal(weatherEmoji(2), "\u26C5"); // ⛅
+  assert.equal(weatherEmoji(3), "\u2601\uFE0F"); // ☁️
+  assert.equal(weatherEmoji(45), "\uD83C\uDF2B\uFE0F"); // 🌫️
+  assert.equal(weatherEmoji(53), "\uD83C\uDF26\uFE0F"); // 🌦️
+  assert.equal(weatherEmoji(63), "\uD83C\uDF27\uFE0F"); // 🌧️
+  assert.equal(weatherEmoji(75), "\uD83C\uDF28\uFE0F"); // 🌨️
+  assert.equal(weatherEmoji(95), "\u26C8\uFE0F"); // ⛈️
+  assert.equal(weatherEmoji(1234), "\uD83C\uDF24\uFE0F"); // unknown → 🌤️
+});
+
+test("formatWeatherDate: formats the calendar date in the given locale", () => {
+  assert.equal(formatWeatherDate("2026-12-17", "ko-KR"), "12월 17일");
+  assert.equal(formatWeatherDate("2026-12-17", "en-US"), "December 17");
+  // Read as UTC noon, so an evening in KST still shows the 17th.
+  assert.equal(formatWeatherDate("2026-12-17", "ja-JP"), "12月17日");
+});
+
+test("formatWeatherDate: returns null for an invalid date or locale", () => {
+  assert.equal(formatWeatherDate("2026-13-45", "ko-KR"), null);
+  assert.equal(formatWeatherDate("17.12.2026", "ko-KR"), null);
+  assert.equal(formatWeatherDate("2026-12-17", "not-a-locale!"), null);
 });
