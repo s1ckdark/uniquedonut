@@ -79,3 +79,27 @@ export async function bumpDaily(
   const row = await db.prepare(READ_SQL[column]).bind(day).first<{ count: number }>();
   return (row?.count ?? 0) <= cap;
 }
+
+export const API_DAYS_SQL = `CREATE TABLE IF NOT EXISTS api_days (
+  day TEXT NOT NULL,
+  route TEXT NOT NULL,
+  count INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (day, route)
+)`;
+
+const BUMP_ROUTE_SQL = `INSERT INTO api_days (day, route, count) VALUES (?, ?, 1)
+       ON CONFLICT(day, route) DO UPDATE SET count = count + 1`;
+const READ_ROUTE_SQL = "SELECT count FROM api_days WHERE day = ? AND route = ?";
+
+/** api_days의 (day, route) 카운트를 1 올리고, cap 이하이면 true. */
+export async function bumpRouteDay(
+  db: Pick<D1Database, "prepare">,
+  route: string,
+  cap: number,
+  day: string = utcDay(),
+): Promise<boolean> {
+  await db.prepare(API_DAYS_SQL).run();
+  await db.prepare(BUMP_ROUTE_SQL).bind(day, route).run();
+  const row = await db.prepare(READ_ROUTE_SQL).bind(day, route).first<{ count: number }>();
+  return (row?.count ?? 0) <= cap;
+}
