@@ -205,7 +205,7 @@ const allDonuts: Donut[] = [
   {
     slug: "weather-atelier",
     name: "Weather Atelier",
-    description: "Landmarks painted in live weather, by two AIs",
+    description: "Landmarks painted in live weather, by three AIs",
     route: "/weather",
     category: "Chef's Special",
     tags: ["Image", "AI"],

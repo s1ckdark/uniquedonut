@@ -1494,3 +1494,14 @@ git commit -m "feat(weather): shop card names three providers; record as-built n
 - [ ] **Step 6: Report**
 
 Tell Dave: what was built, test/tsc/lint results, what was verified live (and what was not — production deploy, dashboard neuron check), the Mimosa hook's `scanner_no_output` notice, and ask "push할까요?" — never push unprompted.
+
+---
+
+## As built (2026-12-17)
+
+Where execution differed from the steps above:
+
+- **Task 5** — `readMultipart` needs `duplex: "half"` to re-read the stream on Node 26, typed as `RequestInit & { duplex?: "half" }` because the project's `RequestInit` has no `duplex`. Without it `formData()` throws and the provider under test reports an error instead of an image.
+- **Task 6, scene check** — none of the four candidate cities was raining or snowing; Moscow (code 77) and Sapporo (code 51) were used instead. Sapporo kept snow patches on roofs, so the rain negation was tightened to "Do not show snow, snow-covered roofs or falling snowflakes." in a separate commit (`e9fbdf2`, test first). The decode command must send the summary line to stderr (`console.error`) or `base64` rejects it.
+- **Task 7** — with one panel the prompt block takes the card's width (`mx-auto max-w-sm`) so it does not sit at the far left.
+- **Task 8, Step 2** — the loop printed four `ok` lines before blocking, because the earlier calls had already left the ten-minute window. Stop such a loop at the first blocked line: every `ok` is a paid image.

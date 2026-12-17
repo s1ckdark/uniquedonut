@@ -94,9 +94,9 @@ src/data/donuts.ts                 shop card copy "by three AIs"
   | other | the weather described above |
 
 - `weatherNegation(wmoCode): string` — rain codes (51–55, 61–65, 80–82,
-  95–99): "Do not show snow."; snow codes (71–77, 85–86): "Do not show rain or
-  thunderstorms."; everything else: "Do not show rain, falling snow or snow on
-  the ground."
+  95–99): "Do not show snow, snow-covered roofs or falling snowflakes."; snow
+  codes (71–77, 85–86): "Do not show rain or thunderstorms."; everything else:
+  "Do not show rain, falling snow or snow on the ground."
 - `buildCfPrompt(city, weather?)`:
   - always: `SCENE_BLOCK`, a blank line, the Cloudflare text block ("Leave the
     top third of the image as clean, empty open sky — a title will be added
@@ -292,3 +292,40 @@ result when the key is absent, retry helper for 429/5xx).
    the OpenNext route (`getCloudflareContext()`), locally and after deploy.
 2. klein-4b neuron cost is unmeasured. One dashboard check after the first
    production image confirms the ≈104 estimate and the 30/day budget.
+
+## As built (2026-12-17)
+
+Commits `4a26f9b`…`e183502`, all local — not pushed, not deployed.
+
+- **Risk 1 resolved locally.** The multipart call works unchanged through
+  `getCloudflareContext()` in the OpenNext route under `next dev` (remote AI
+  binding): first request returned a 576×1024 JPEG in 4.2 s. Latency over nine
+  images: 2.3–4.2 s. The response is `{ image: string }` as in the spike.
+- **Scenes checked, one image each.** Seoul (code 2, partly cloudy): clean
+  plate, N서울타워. Moscow (code 77, snow grains): St Basil's, snow-covered
+  roofs, falling snow, no rain. Sapporo (code 51, drizzle, min −15.8 °C): the
+  first image kept patches of snow on the roofs despite "Do not show snow.", so
+  the rain negation was tightened to "Do not show snow, snow-covered roofs or
+  falling snowflakes." (`e9fbdf2`); the second image had none. One sample per
+  condition — a tendency, not proof.
+- **Guards.** The per-IP window was exercised live: after five calls inside
+  ten minutes the Cloudflare result became the "잠시 많이 생성했어요…" error
+  while the route still answered 200. The 30/day cap was not exercised (it
+  would cost ≈3.1k neurons); it rests on the `bumpRouteDay` unit test and code
+  reading. The local dev D1 holds the verification counts; production D1 is
+  untouched until deploy.
+- **Tests.** `npm test` 301 pass (new file `image-providers.test.ts`, 9 tests;
+  `weather` 25, `api-guards` 6), `npx tsc --noEmit` clean, `eslint` on the nine
+  touched files reports 0 errors / 0 warnings. Reading a multipart stream back
+  in a test needs `duplex: "half"` on Node 26, which the project's
+  `RequestInit` type does not know — the helper types it locally.
+- **UI as seen in an isolated browser tab** (context locale en-US, Seoul
+  coordinates granted): one centred card, header "Cloudflare · FLUX.2 klein ·
+  2273 ms", overlay "Seoul ⛅ December 17 2.5–5.9°C" legible on the pale sky,
+  image 576×1024 shown at 216×384. A Korean-locale browser shows "12월 17일"
+  (covered by the `ko-KR` unit test). With one panel the prompt block takes the
+  card's width so it does not float at the far left.
+- **Not verified:** production deploy (the same multipart call on the deployed
+  worker), the neuron cost in the dashboard, and Gemini/OpenAI panels (no keys).
+- Verification used nine images through the route (≈940 neurons by the price
+  table) on top of the spike's ≈1.1k.
