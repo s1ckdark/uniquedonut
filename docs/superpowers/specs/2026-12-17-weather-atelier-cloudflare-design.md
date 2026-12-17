@@ -295,7 +295,10 @@ result when the key is absent, retry helper for 429/5xx).
 
 ## As built (2026-12-17)
 
-Commits `4a26f9b`…`e183502`, all local — not pushed, not deployed.
+Nine code commits `4a26f9b`…`577b600`, plus the spec and plan — eleven in all. Pushed on Dave's
+"푸시하자" (`250186b..577b600`, 2026-12-17 ≈07:20 UTC); the Workers Builds
+check-run succeeded in about two minutes and version
+`0a7e179d-55c6-4af1-9546-8e41bcb21a53` was created at 07:22:43 UTC.
 
 - **Risk 1 resolved locally.** The multipart call works unchanged through
   `getCloudflareContext()` in the OpenNext route under `next dev` (remote AI
@@ -325,7 +328,16 @@ Commits `4a26f9b`…`e183502`, all local — not pushed, not deployed.
   image 576×1024 shown at 216×384. A Korean-locale browser shows "12월 17일"
   (covered by the `ko-KR` unit test). With one panel the prompt block takes the
   card's width so it does not float at the far left.
-- **Not verified:** production deploy (the same multipart call on the deployed
-  worker), the neuron cost in the dashboard, and Gemini/OpenAI panels (no keys).
+- **Production, after the deploy:** `GET /weather` answers 200 with the new
+  copy only; the validation path answers 400; the first image on the deployed
+  worker came back in 3.9 s (2.0 s inside the worker) as a clean 576×1024
+  plate with `providers: ["Cloudflare"]` and `overlay: true` — risk 1 holds on
+  the deployed worker too. That image (Seoul, code 2, 2.5–5.9 °C) again showed
+  light snow patches on roofs: the default negation says "snow on the ground"
+  and never mentions roofs — the same gap that was closed for rain codes. Left
+  as is; offered as a follow-up.
+- **Not verified:** the neuron cost in the dashboard — neither the Aside
+  browser nor the shared browser is logged in to Cloudflare — and the
+  Gemini/OpenAI panels (no keys).
 - Verification used nine images through the route (≈940 neurons by the price
   table) on top of the spike's ≈1.1k.
