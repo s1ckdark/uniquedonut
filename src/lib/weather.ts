@@ -51,6 +51,57 @@ export function describeWeather(wmoCode: number): string {
   return WMO[wmoCode] ?? "unknown conditions";
 }
 
+// WMO 코드 → 화면 장면. Cloudflare(FLUX.2) 프롬프트 전용 — 이미지 모델은
+// "mainly clear" 같은 요약어만으로 눈 덮인 지붕을 그리기도 한다(2026-12-17 스파이크).
+const FOG = "foggy, thick mist and haze, low visibility, soft pale light";
+const DRIZZLE = "light drizzle, fine rain streaks, wet shiny streets, people with umbrellas";
+const RAIN = "rain, rain streaks, wet reflective streets, people with umbrellas";
+const SNOW = "snowing, falling snowflakes, snow-covered roofs and streets";
+const STORM = "a thunderstorm, dark storm clouds, lightning, heavy rain";
+
+const SCENE: Record<number, string> = {
+  0: "a clear sunny day, cloudless blue sky, bright sunlight",
+  1: "mostly sunny, bright sunshine with a few small light clouds",
+  2: "partly cloudy, sun peeking through scattered clouds",
+  3: "overcast, grey cloudy sky, soft diffused light, no direct sun",
+  45: FOG,
+  48: FOG,
+  51: DRIZZLE,
+  53: DRIZZLE,
+  55: DRIZZLE,
+  61: RAIN,
+  63: RAIN,
+  65: RAIN,
+  71: SNOW,
+  73: SNOW,
+  75: SNOW,
+  77: SNOW,
+  80: RAIN,
+  81: RAIN,
+  82: RAIN,
+  85: SNOW,
+  86: SNOW,
+  95: STORM,
+  96: STORM,
+  99: STORM,
+};
+const SCENE_FALLBACK = "the weather described above";
+
+const RAIN_CODES = new Set([51, 53, 55, 61, 63, 65, 80, 81, 82, 95, 96, 99]);
+const SNOW_CODES = new Set([71, 73, 75, 77, 85, 86]);
+
+/** Convert a WMO weather code into visual language for the image model. */
+export function describeWeatherScene(wmoCode: number): string {
+  return SCENE[wmoCode] ?? SCENE_FALLBACK;
+}
+
+/** Tell the image model which precipitation NOT to draw for this code. */
+export function weatherNegation(wmoCode: number): string {
+  if (RAIN_CODES.has(wmoCode)) return "Do not show snow.";
+  if (SNOW_CODES.has(wmoCode)) return "Do not show rain or thunderstorms.";
+  return "Do not show rain, falling snow or snow on the ground.";
+}
+
 // 장면 세 문단 — 두 프롬프트(공통·Cloudflare)가 그대로 공유한다.
 const SCENE_BLOCK = `Present a clear, 45° top-down view of a vertical (9:16) isometric miniature 3D cartoon scene, highlighting iconic landmarks centered in the composition to showcase precise and delicate modeling.
 
@@ -83,6 +134,27 @@ export function buildPrompt(city: string, weather?: WeatherData): string {
     prompt += `\n\nCurrent weather to render: ${desc} (${weather.tempMinC}–${weather.tempMaxC}°C)`;
   }
   return prompt;
+}
+
+// 글자 없이 비워 두는 문단 — Cloudflare(FLUX.2) 전용. 도시명·날짜·온도는
+// 페이지가 HTML로 올린다(한글 도시명을 모델이 잘못 그리는 일이 있었다).
+const CF_TEXT_BLOCK =
+  "Leave the top third of the image as clean, empty open sky — a title will be added digitally on top. " +
+  "Render no text, no letters, no numbers and no logos anywhere in the image.";
+
+const CF_NO_WEATHER =
+  "Current weather to render: unknown. Show pleasant mild weather: a clear sunny sky with a few light clouds. " +
+  "Do not show rain or snow.";
+
+/** Cloudflare(FLUX.2)용 프롬프트 — 같은 장면 문단에 글자 금지 + 구체적인 날씨 묘사. */
+export function buildCfPrompt(city: string, weather?: WeatherData): string {
+  const base = `${SCENE_BLOCK}\n\n${CF_TEXT_BLOCK}\n\n${withCity(CITY_LINE, city)}`;
+  if (!weather) return `${base}\n\n${CF_NO_WEATHER}`;
+  const clause =
+    `Current weather to render: ${describeWeather(weather.wmoCode)} (${weather.tempMinC}–${weather.tempMaxC}°C). ` +
+    `Show this weather in the sky and the scene: ${describeWeatherScene(weather.wmoCode)}. ` +
+    weatherNegation(weather.wmoCode);
+  return `${base}\n\n${clause}`;
 }
 
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;

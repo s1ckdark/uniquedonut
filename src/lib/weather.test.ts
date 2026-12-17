@@ -1,10 +1,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
+  buildCfPrompt,
   buildPrompt,
   describeWeather,
+  describeWeatherScene,
   parseGenerateBody,
   parseWeather,
+  weatherNegation,
 } from "./weather";
 
 // 모든 유료 provider가 받는 프롬프트. 바뀌면 안 된다 — 키가 없어서 결과를 다시 검증할 수 없다.
@@ -136,4 +139,49 @@ test("parseGenerateBody: rejects a missing, blank, oversized or control-characte
   assert.equal(parseGenerateBody({ city: "서울\u0000" }), null);
   assert.equal(parseGenerateBody(null), null);
   assert.equal(parseGenerateBody(["서울"]), null);
+});
+
+test("describeWeatherScene: maps representative WMO codes to visual scenes", () => {
+  assert.match(describeWeatherScene(0), /clear sunny day/);
+  assert.match(describeWeatherScene(3), /overcast/);
+  assert.match(describeWeatherScene(63), /rain streaks/);
+  assert.match(describeWeatherScene(75), /falling snowflakes/);
+  assert.match(describeWeatherScene(95), /thunderstorm/);
+  assert.equal(describeWeatherScene(1234), "the weather described above");
+});
+
+test("weatherNegation: forbids only the precipitation the code does not call for", () => {
+  assert.equal(weatherNegation(0), "Do not show rain, falling snow or snow on the ground.");
+  assert.equal(weatherNegation(63), "Do not show snow.");
+  assert.equal(weatherNegation(75), "Do not show rain or thunderstorms.");
+});
+
+test("buildCfPrompt: same scene, no-text rule, city, weather clause with scene and negation", () => {
+  const prompt = buildCfPrompt("서울", { tempMinC: 2.7, tempMaxC: 5.6, wmoCode: 1 });
+  assert.ok(prompt.startsWith("Present a clear, 45° top-down view"));
+  assert.ok(prompt.includes("Leave the top third of the image as clean, empty open sky"));
+  assert.ok(prompt.includes("Render no text, no letters, no numbers and no logos"));
+  assert.ok(prompt.includes("City name: 서울"));
+  assert.ok(prompt.includes("Current weather to render: mainly clear (2.7–5.6°C)."));
+  assert.ok(prompt.includes("Show this weather in the sky and the scene: mostly sunny"));
+  assert.ok(prompt.endsWith("Do not show rain, falling snow or snow on the ground."));
+});
+
+test("buildCfPrompt: never asks the model to draw text or look up weather", () => {
+  const prompt = buildCfPrompt("서울", { tempMinC: 2.7, tempMaxC: 5.6, wmoCode: 1 });
+  assert.ok(!prompt.includes("Display a prominent weather icon"));
+  assert.ok(!prompt.includes("The text should match"));
+  assert.ok(!prompt.includes("Please retrieve current weather"));
+});
+
+test("buildCfPrompt: without weather falls back to mild clear weather", () => {
+  const prompt = buildCfPrompt("Paris");
+  assert.ok(prompt.includes("City name: Paris"));
+  assert.ok(prompt.includes("Current weather to render: unknown."));
+  assert.ok(prompt.endsWith("Do not show rain or snow."));
+});
+
+test("buildCfPrompt: shares the three scene paragraphs with the default prompt", () => {
+  const sceneOf = (text: string) => text.split("\n\n").slice(0, 3).join("\n\n");
+  assert.equal(sceneOf(buildCfPrompt("서울")), sceneOf(buildPrompt("서울")));
 });
