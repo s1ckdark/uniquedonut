@@ -119,6 +119,7 @@ export interface ImageResult {
   image: string;        // data URL
   latencyMs: number;
   overlay?: boolean;    // true = clean plate, the UI draws the title
+  model?: string;       // panel subtitle, e.g. "FLUX.2 klein"
 }
 export interface ProviderError {
   error: string;
@@ -129,7 +130,6 @@ export interface ProviderContext {
 }
 export interface ImageProvider {
   name: string;
-  label?: string;       // subtitle, e.g. "FLUX.2 klein"
   configured: boolean;
   promptVariant: "default" | "clean";
   generate(prompt: string, ctx: ProviderContext): Promise<ProviderResponse>;
@@ -139,18 +139,19 @@ export interface ImageProvider {
 - `geminiProvider`, `openaiProvider`: `promptVariant: "default"`, ignore `ctx`.
   Logic and prompts unchanged.
 - `cloudflareProvider`:
-  - `name: "Cloudflare"`, `label: "FLUX.2 klein"`, `promptVariant: "clean"`,
-    `configured: true` (the binding is declared in `wrangler.jsonc`; a missing
-    binding surfaces as a panel error instead).
+  - `name: "Cloudflare"`, `promptVariant: "clean"`, `configured: true` (the
+    binding is declared in `wrangler.jsonc`; a missing binding surfaces as a
+    panel error instead).
   - Constants: `CF_IMAGE_MODEL`, `CF_IMAGE_WIDTH = 576`, `CF_IMAGE_HEIGHT =
-    1024`, `CF_TIMEOUT_MS = 30_000`, `CF_MAX_ATTEMPTS = 2`.
+    1024`, `CF_IMAGE_TIMEOUT_MS = 30_000`, `CF_MAX_ATTEMPTS = 2`.
   - Input is multipart only (plain JSON is rejected by FLUX.2 models):
     `FormData` with `prompt`, `width`, `height`; `const fr = new
     Response(form)`; `env.AI.run(model, { multipart: { body: fr.body,
-    contentType: fr.headers.get("content-type") } })`.
+    contentType: fr.headers.get("content-type") } })`. The body is a stream, so
+    it is rebuilt for every attempt.
   - Output `{ image: string }` (base64 JPEG). A non-empty string becomes
-    `{ image: "data:image/jpeg;base64,…", latencyMs, overlay: true }`; anything
-    else is "Cloudflare returned no image data".
+    `{ image: "data:image/jpeg;base64,…", latencyMs, overlay: true, model:
+    "FLUX.2 klein" }`; anything else is "Cloudflare returned no image data".
   - Up to 2 attempts within one 30 s deadline; only error code 3040 (out of
     capacity) is retried, and only while time remains.
 - `configuredProviders(): ImageProvider[]` — `allProviders.filter(p => p.configured)`.
@@ -216,8 +217,8 @@ the request.
   - Panels come from `Object.entries(results)` in response order. Grid: 1 panel
     → one centred column (`max-w-sm mx-auto`), 2 → `sm:grid-cols-2`, 3 or more
     → `sm:grid-cols-2 lg:grid-cols-3`.
-  - Panel header: name, optional `label`, latency when present. Body: image,
-    error text, or nothing while pending.
+  - Panel header: name, the result's `model` subtitle when present, latency
+    when present. Body: image, error text, or nothing while pending.
   - When a result has `overlay`, the image sits in a relative box with a
     top-centred overlay: the city name that was sent in the request (Fredoka,
     large), `weatherEmoji`, the date via
