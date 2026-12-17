@@ -1,0 +1,293 @@
+# Weather Atelier: Cloudflare image provider + overlay — Design
+
+**Date:** 2026-12-17
+**Status:** Approved (Dave: "이대로 진행", 2026-12-17 — chose "3번째 provider + 오버레이" over "동일 프롬프트" and "CF 단독 교체", and 576×1024 over 1008×1792).
+**Route:** extends `/weather` (see `2026-07-07-weather-atelier-design.md`).
+
+## Why now
+
+`/weather` compares two paid image providers (Gemini, OpenAI), but production
+has neither `GEMINI_API_KEY` nor `OPENAI_API_KEY` set (`npx wrangler secret
+list` on 2026-12-17 shows only `EMAIL_FROM`, `RESEND_API_KEY`,
+`USAGE_PUSH_SECRET`). On the live site both panels therefore show "API key not
+configured" and no image is ever produced.
+
+Cloudflare Workers AI needs no API key — the `AI` binding is already declared
+in `wrangler.jsonc` and used by `/handwriting` and `/ai-lesson`. Adding it as a
+provider makes the page work on production for free.
+
+## Spike results (2026-12-17, 7 calls ≈ 1.1k neurons)
+
+Real prompt (`서울`, mainly clear, 2.7–5.6 °C), throwaway `wrangler dev` proxy:
+
+| Model | Size | Time | Neurons | Korean text | Landmarks |
+|---|---|---|---|---|---|
+| `@cf/black-forest-labs/flux-1-schnell` | 1024×1024 only | 2.2 s | 172.8 (measured) | none; digits garbled | generic (Eiffel Tower) |
+| `@cf/black-forest-labs/flux-2-klein-4b` | 576×1024 and 1008×1792 both honoured | 2.7–3.9 s | not reported; ≈104 / ≈208 from the price table | renders, but "서울" came out as "예촌" once in 2; a temp digit drifted (5.6→5.8); date hallucinated ("12월 25일") unless supplied | N서울타워, 궁궐, 남대문 recognisable |
+
+A "clean plate" prompt ("render no text… leave the top third as clean empty
+sky" + concrete weather language) was obeyed at both sizes. With only
+"mainly clear (2.7–5.6°C)" the model painted snowy roofs; adding "mostly
+sunny… dry streets. Do not show rain, falling snow or snow on the ground"
+fixed it.
+
+## Decisions
+
+| Decision | Choice |
+|---|---|
+| Where Cloudflare sits | Third provider next to Gemini and OpenAI; only configured providers run and render |
+| Model | `@cf/black-forest-labs/flux-2-klein-4b` (works on the free plan) |
+| Size | 576×1024 (9:16) — the page shows images 384 px tall, so the larger size doubles cost for no visible gain |
+| Text on the Cloudflare card | Never model-rendered. The prompt asks for no text and a clean top third; city, date and temperature are an HTML overlay |
+| Weather fidelity | Cloudflare prompt carries a WMO-code scene description plus an explicit negation |
+| Gemini / OpenAI prompt | Untouched, byte-identical (no keys to verify a change) |
+| Cost guard | 5/IP/10 min (isolate memory) + 30/day account-wide in D1 |
+| Failure isolation | A blocked or failed Cloudflare call is an error result for that panel only; other providers still run |
+
+## Non-goals
+
+- Changing the shared (Gemini/OpenAI) prompt, including its missing date.
+- Removing Gemini/OpenAI or the comparison layout.
+- Image storage, gallery, history (unchanged non-goal of the original spec).
+- Adding FLUX.2 to AI Lab, or any AI Lab change.
+- New dependencies.
+
+## File structure
+
+```
+src/lib/weather.ts                 pure: scene text, clean prompt, emoji, date formatting, WeatherData.date
+src/lib/weather.test.ts            unit tests for the above + byte-identity of the shared prompt
+src/lib/image-providers.ts         cloudflareProvider, promptVariant, generate(prompt, ctx)
+src/lib/image-providers.test.ts    new — fake AI binding
+src/lib/api-guards.ts              bumpRouteDay + api_days table
+src/lib/api-guards.test.ts
+src/app/api/weather/generate/route.ts   configured-only dispatch, CF context, guards, prompts response
+src/app/weather/page.tsx           no hard-coded provider names, new copy
+src/components/WeatherCompare.tsx  dynamic panels, overlay, per-variant prompt display
+src/data/donuts.ts                 shop card copy "by three AIs"
+```
+
+## `src/lib/weather.ts` (pure)
+
+- `WeatherData` gains `date?: string` — `YYYY-MM-DD`, the city-local date
+  from Open-Meteo `daily.time[0]`. `fetchWeather` fills it when present.
+  Optional, so existing fixtures keep compiling.
+- The template constant is split so both prompts share the scene text:
+  `SCENE_BLOCK` (the three scene paragraphs), `TEXT_BLOCK` (the text-layout
+  paragraph + the two lines after it). `PROMPT_TEMPLATE` is
+  `SCENE_BLOCK + "\n\n" + TEXT_BLOCK + "\n\nCity name: {city}"` and must stay
+  byte-identical to today's string — a test pins the full output of
+  `buildPrompt("서울")`.
+- `describeWeatherScene(wmoCode): string` — visual language per WMO code:
+
+  | Codes | Scene |
+  |---|---|
+  | 0 | a clear sunny day, cloudless blue sky, bright sunlight |
+  | 1 | mostly sunny, bright sunshine with a few small light clouds |
+  | 2 | partly cloudy, sun peeking through scattered clouds |
+  | 3 | overcast, grey cloudy sky, soft diffused light, no direct sun |
+  | 45, 48 | foggy, thick mist and haze, low visibility, soft pale light |
+  | 51, 53, 55 | light drizzle, fine rain streaks, wet shiny streets, people with umbrellas |
+  | 61, 63, 65, 80, 81, 82 | rain, rain streaks, wet reflective streets, people with umbrellas |
+  | 71, 73, 75, 77, 85, 86 | snowing, falling snowflakes, snow-covered roofs and streets |
+  | 95, 96, 99 | a thunderstorm, dark storm clouds, lightning, heavy rain |
+  | other | the weather described above |
+
+- `weatherNegation(wmoCode): string` — rain codes (51–55, 61–65, 80–82,
+  95–99): "Do not show snow."; snow codes (71–77, 85–86): "Do not show rain or
+  thunderstorms."; everything else: "Do not show rain, falling snow or snow on
+  the ground."
+- `buildCfPrompt(city, weather?)`:
+  - always: `SCENE_BLOCK`, a blank line, the Cloudflare text block ("Leave the
+    top third of the image as clean, empty open sky — a title will be added
+    digitally on top. Render no text, no letters, no numbers and no logos
+    anywhere in the image."), a blank line, `City name: {city}`.
+  - with weather: `\n\nCurrent weather to render: {describeWeather(code)} ({min}–{max}°C). Show this weather in the sky and the scene: {scene}. {negation}`
+  - without weather: `\n\nCurrent weather to render: unknown. Show pleasant mild weather: a clear sunny sky with a few light clouds. Do not show rain or snow.`
+- `weatherEmoji(wmoCode): string` — 0 `☀️`, 1 `🌤️`, 2 `⛅`, 3 `☁️`, 45/48 `🌫️`,
+  drizzle `🌦️`, rain `🌧️`, snow `🌨️`, thunderstorm `⛈️`, other `🌤️`.
+- `formatWeatherDate(date: string, locale: string): string | null` — parses
+  `YYYY-MM-DD` as UTC noon (never local midnight: KST midnight shifts the date
+  back one UTC day), formats with `Intl.DateTimeFormat(locale, { month: "long",
+  day: "numeric", timeZone: "UTC" })`. Returns `null` for an invalid date or an
+  invalid locale tag.
+
+## `src/lib/image-providers.ts`
+
+```ts
+export interface ImageResult {
+  image: string;        // data URL
+  latencyMs: number;
+  overlay?: boolean;    // true = clean plate, the UI draws the title
+}
+export interface ProviderError {
+  error: string;
+  reason?: "ip" | "day";
+}
+export interface ProviderContext {
+  ai: AiBinding | null; // minimal run(model, input) interface
+}
+export interface ImageProvider {
+  name: string;
+  label?: string;       // subtitle, e.g. "FLUX.2 klein"
+  configured: boolean;
+  promptVariant: "default" | "clean";
+  generate(prompt: string, ctx: ProviderContext): Promise<ProviderResponse>;
+}
+```
+
+- `geminiProvider`, `openaiProvider`: `promptVariant: "default"`, ignore `ctx`.
+  Logic and prompts unchanged.
+- `cloudflareProvider`:
+  - `name: "Cloudflare"`, `label: "FLUX.2 klein"`, `promptVariant: "clean"`,
+    `configured: true` (the binding is declared in `wrangler.jsonc`; a missing
+    binding surfaces as a panel error instead).
+  - Constants: `CF_IMAGE_MODEL`, `CF_IMAGE_WIDTH = 576`, `CF_IMAGE_HEIGHT =
+    1024`, `CF_TIMEOUT_MS = 30_000`, `CF_MAX_ATTEMPTS = 2`.
+  - Input is multipart only (plain JSON is rejected by FLUX.2 models):
+    `FormData` with `prompt`, `width`, `height`; `const fr = new
+    Response(form)`; `env.AI.run(model, { multipart: { body: fr.body,
+    contentType: fr.headers.get("content-type") } })`.
+  - Output `{ image: string }` (base64 JPEG). A non-empty string becomes
+    `{ image: "data:image/jpeg;base64,…", latencyMs, overlay: true }`; anything
+    else is "Cloudflare returned no image data".
+  - Up to 2 attempts within one 30 s deadline; only error code 3040 (out of
+    capacity) is retried, and only while time remains.
+- `configuredProviders(): ImageProvider[]` — `allProviders.filter(p => p.configured)`.
+
+## `src/lib/api-guards.ts`
+
+Handwriting's `handwriting_days` counter is column-specific. A generic
+counter is added next to it; handwriting code is not touched.
+
+```ts
+export const API_DAYS_SQL = `CREATE TABLE IF NOT EXISTS api_days (
+  day TEXT NOT NULL,
+  route TEXT NOT NULL,
+  count INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (day, route)
+)`;
+export async function bumpRouteDay(
+  db: Pick<D1Database, "prepare">,
+  route: string,
+  cap: number,
+  day: string = utcDay(),
+): Promise<boolean> // true while count ≤ cap; day is the UTC day
+```
+
+All SQL goes through `prepare().bind().run()` / `.first()`.
+
+## Route handler — `POST /api/weather/generate`
+
+1. Body `{ city, lat?, lon? }`. `city` is required: a string, trimmed, 1–80
+   chars, no control characters → else 400. `lat`/`lon` are used only when both
+   are finite numbers in range.
+2. Re-fetch weather server-side (unchanged); a failure means no weather.
+3. Build both prompts: `buildPrompt(city, weather)` and
+   `buildCfPrompt(city, weather)`.
+4. Resolve the Cloudflare context once (`getCloudflareContext()` in a
+   try/catch): `ai = env.AI ?? null`, `db = env.DB ?? null`.
+5. `providers = configuredProviders()`; empty → 503
+   `{ error: "설정된 이미지 provider가 없습니다" }`.
+6. Cloudflare guards, checked before any Cloudflare call:
+   `slidingWindow(hits, ip, 5, 10 min)` → `{ error: "잠시 많이 생성했어요!
+   잠시 후 다시 시도해 주세요.", reason: "ip" }`; then, when a D1 binding
+   exists, `bumpRouteDay(db, "weather", 30)` → `{ error: "오늘 Cloudflare 무료
+   분량을 다 썼어요 — 내일 09:00에 채워져요.", reason: "day" }`. If the D1 write
+   throws the request proceeds (a bookkeeping failure must not block the demo).
+7. Dispatch all providers with `Promise.allSettled`. Each provider receives the
+   prompt for its variant and `{ ai }`. A blocked Cloudflare call resolves to
+   its guard error without calling the model.
+8. Respond `{ prompts, weather: WeatherData | null, results }` where `prompts`
+   holds one entry per variant in use (`default` and/or `clean`) and `results`
+   is keyed by provider name. A provider that throws becomes
+   `{ error: "provider threw: …" }` for its own key.
+
+No HTTP-level rate-limit response: the limit applies to one provider, not to
+the request.
+
+## UI
+
+- **`page.tsx`** — keeps `results` and adds `prompts`, `requestError`. The
+  hard-coded `{ Gemini: …, OpenAI: … }` error fallback is replaced by a single
+  error line. Loading copy "이미지를 굽고 있습니다...". Footer: "⚠️ 유료
+  provider는 실제 API 비용, Cloudflare는 무료 할당량(neurons)을 사용합니다".
+- **`WeatherCompare`** (`results`, `prompts`, `city`, `weather`):
+  - Panels come from `Object.entries(results)` in response order. Grid: 1 panel
+    → one centred column (`max-w-sm mx-auto`), 2 → `sm:grid-cols-2`, 3 or more
+    → `sm:grid-cols-2 lg:grid-cols-3`.
+  - Panel header: name, optional `label`, latency when present. Body: image,
+    error text, or nothing while pending.
+  - When a result has `overlay`, the image sits in a relative box with a
+    top-centred overlay: the city name that was sent in the request (Fredoka,
+    large), `weatherEmoji`, the date via
+    `formatWeatherDate(weather.date, navigator.language)`, and `min–max°C`.
+    The page passes the response's `weather` when it has one (the image was
+    drawn from it), otherwise its own client-side reading. Date and temperature
+    appear only when that `weather` is known; the raw `date` string is shown if
+    formatting returns `null`. Legibility comes from a soft top gradient
+    (`#1A0A2E` → transparent) plus a text shadow.
+  - Prompt section lists each entry of `prompts` with its own toggle:
+    `default` → "공통 프롬프트", `clean` → "Cloudflare 프롬프트 (텍스트 없음)".
+- **Shop card** (`src/data/donuts.ts`) — "Landmarks painted in live weather, by
+  three AIs".
+
+## Error handling (Cloudflare panel)
+
+| Situation | Result |
+|---|---|
+| No `AI` binding in this runtime | "AI 바인딩이 이 환경에 없습니다" |
+| Per-IP window exhausted | "잠시 많이 생성했어요! 잠시 후 다시 시도해 주세요." (`reason: "ip"`) |
+| Daily cap reached | "오늘 Cloudflare 무료 분량을 다 썼어요 — 내일 09:00에 채워져요." (`reason: "day"`) |
+| Error code 3036 (daily free allocation exhausted account-wide) | "오늘 무료 AI 할당량을 다 썼어요 (내일 09:00에 채워져요)" (`reason: "day"`) |
+| Error code 5035 (model requires the paid plan) | "이 모델은 유료 플랜 전용이에요" |
+| Error code 3040 (out of capacity) | retried once, then "Workers AI 오류: …" |
+| 30 s deadline passed | "이미지 생성이 너무 오래 걸려요" |
+| Empty or non-string image | "Cloudflare returned no image data" |
+| Anything else | "Workers AI 오류: {message}" |
+
+Gemini and OpenAI keep their existing behaviour ("API key not configured"
+result when the key is absent, retry helper for 429/5xx).
+
+## Cost
+
+- Free plan: 10,000 neurons/day, shared with `/handwriting` and `/ai-lab`,
+  reset 00:00 UTC (09:00 KST).
+- `flux-2-klein-4b` returns no `usage`, so its cost is a price-table estimate:
+  26.05 neurons per output 512×512 tile × 4 tiles (576×1024) ≈ 104 per image.
+- 30 images/day ≈ 3.1k neurons ≈ 31 % of the daily allocation.
+
+## Testing
+
+`node:test` + tsx via `npm test`; `npx tsc --noEmit` after each change
+(`npm test` does not type-check).
+
+- `weather.test.ts`:
+  - `buildPrompt("서울")` equals the exact pre-change string (shared prompt is
+    byte-identical); the three existing `buildPrompt` tests stay as they are.
+  - `describeWeatherScene` for 0, 3, 63, 75, 95 and an unknown code.
+  - `weatherNegation` for a clear, a rain and a snow code.
+  - `buildCfPrompt`: contains the city, the scene and the negation, and the
+    no-text instruction; does not contain the text-layout paragraph or the
+    "retrieve current weather" line; without weather it uses the mild default.
+  - `weatherEmoji`, `formatWeatherDate` (ko-KR → "12월 17일", en-US →
+    "December 17", invalid date → null, invalid locale → null).
+- `image-providers.test.ts` (new) — a fake binding records `(model, input)`,
+  parses `input.multipart` back with `new Request(...).formData()`:
+  - model id and multipart fields (`prompt`, `576`, `1024`).
+  - string image → data URL with `overlay: true`.
+  - null binding, non-string image, 3036, 5035, generic error → mapped errors.
+  - 3040 then success → one retry, image returned.
+  - a binding that never resolves → timeout error (deadline overridable).
+- `api-guards.test.ts`: `bumpRouteDay` counts per `(day, route)` and returns
+  false above the cap.
+- Manual: `curl` the route under `next dev` (remote AI binding) for two or
+  three weather codes, then an isolated browser tab for the overlay.
+
+## Risks to verify during implementation
+
+1. The multipart stream has only been exercised in a plain worker through
+   `wrangler dev --experimental_remote`. The same call must be confirmed inside
+   the OpenNext route (`getCloudflareContext()`), locally and after deploy.
+2. klein-4b neuron cost is unmeasured. One dashboard check after the first
+   production image confirms the ≈104 estimate and the 30/day budget.
