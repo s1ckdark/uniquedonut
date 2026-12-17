@@ -99,7 +99,23 @@ export function describeWeatherScene(wmoCode: number): string {
 export function weatherNegation(wmoCode: number): string {
   if (RAIN_CODES.has(wmoCode)) return "Do not show snow, snow-covered roofs or falling snowflakes.";
   if (SNOW_CODES.has(wmoCode)) return "Do not show rain or thunderstorms.";
-  return "Do not show rain, falling snow or snow on the ground.";
+  // 지붕·나무도 함께 막는다 — "땅의 눈"만 막자 서울(코드 2)이 지붕에 눈을 그렸다.
+  return "Do not show rain, falling snow, snow on the ground, snow-covered roofs or frost on trees.";
+}
+
+// 영하 근처에서는 "춥다 → 눈" 추론이 부정문을 이긴다 — 토론토(-0.9°C, 코드 0)는 표면을 전부
+// 막아도 3장 중 2장이 눈 덮인 겨울 장면이었다. "눈이 안 왔다"는 추상문은 7장 중 3장을 남겼고,
+// 보여 줄 겨울 모습을 구체적으로 그린 문장은 그 추상문이 약했던 시드에서 2장 모두 깨끗했다
+// (2026-12-17, 같은 시드 짝 비교). 온도를 빼면 눈은 사라지지만 봄 풍경이 되어 버린다.
+// 더운 곳엔 거짓이 되므로 추울 때만 붙인다.
+const COLD_NO_SNOW =
+  "It is a cold day without snow: bare tree branches, brown dormant grass, dry grey rooftops and clear pavement.";
+const COLD_MIN_C = 3;
+
+/** 비·눈이 없고 최저기온이 COLD_MIN_C 미만이면 공백으로 시작하는 문장, 아니면 빈 문자열. */
+function coldNoSnow(wmoCode: number, tempMinC: number): string {
+  if (RAIN_CODES.has(wmoCode) || SNOW_CODES.has(wmoCode)) return "";
+  return tempMinC < COLD_MIN_C ? ` ${COLD_NO_SNOW}` : "";
 }
 
 /** 오버레이용 날씨 이모지. 코드 포인트로 쓴다(변형 선택자가 빠지지 않게). */
@@ -166,7 +182,7 @@ export function buildCfPrompt(city: string, weather?: WeatherData): string {
   const clause =
     `Current weather to render: ${describeWeather(weather.wmoCode)} (${weather.tempMinC}–${weather.tempMaxC}°C). ` +
     `Show this weather in the sky and the scene: ${describeWeatherScene(weather.wmoCode)}. ` +
-    weatherNegation(weather.wmoCode);
+    weatherNegation(weather.wmoCode) + coldNoSnow(weather.wmoCode, weather.tempMinC);
   return `${base}\n\n${clause}`;
 }
 

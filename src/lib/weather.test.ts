@@ -153,9 +153,21 @@ test("describeWeatherScene: maps representative WMO codes to visual scenes", () 
 });
 
 test("weatherNegation: forbids only the precipitation the code does not call for", () => {
-  assert.equal(weatherNegation(0), "Do not show rain, falling snow or snow on the ground.");
+  assert.equal(
+    weatherNegation(0),
+    "Do not show rain, falling snow, snow on the ground, snow-covered roofs or frost on trees.",
+  );
   assert.equal(weatherNegation(63), "Do not show snow, snow-covered roofs or falling snowflakes.");
   assert.equal(weatherNegation(75), "Do not show rain or thunderstorms.");
+});
+
+test("weatherNegation: no-precipitation codes also forbid snow on roofs and trees", () => {
+  // Seoul at code 2 (2.5–5.9°C) drew snow-covered roofs three times out of three.
+  for (const code of [0, 1, 2, 3, 45, 48, 1234]) {
+    const negation = weatherNegation(code);
+    assert.ok(negation.includes("snow-covered roofs"), `code ${code}: ${negation}`);
+    assert.ok(negation.includes("frost on trees"), `code ${code}: ${negation}`);
+  }
 });
 
 test("buildCfPrompt: same scene, no-text rule, city, weather clause with scene and negation", () => {
@@ -166,7 +178,30 @@ test("buildCfPrompt: same scene, no-text rule, city, weather clause with scene a
   assert.ok(prompt.includes("City name: 서울"));
   assert.ok(prompt.includes("Current weather to render: mainly clear (2.7–5.6°C)."));
   assert.ok(prompt.includes("Show this weather in the sky and the scene: mostly sunny"));
-  assert.ok(prompt.endsWith("Do not show rain, falling snow or snow on the ground."));
+  assert.ok(
+    prompt.endsWith(
+        "Do not show rain, falling snow, snow on the ground, snow-covered roofs or frost on trees. " +
+        "It is a cold day without snow: bare tree branches, brown dormant grass, dry grey rooftops and clear pavement.",
+    ),
+  );
+});
+
+test("buildCfPrompt: cold no-precipitation weather describes the snow-free winter look", () => {
+  // Toronto at code 0 and -0.9°C: negations alone left snow on 2 of 3 images, the abstract
+  // "it has not snowed" on 3 of 7; naming the concrete look was clean in 4 of 4.
+  const prompt = buildCfPrompt("Toronto", { tempMinC: -0.9, tempMaxC: 2.6, wmoCode: 0 });
+  assert.ok(
+    prompt.endsWith(
+      "It is a cold day without snow: bare tree branches, brown dormant grass, dry grey rooftops and clear pavement.",
+    ),
+  );
+});
+
+test("buildCfPrompt: warm weather or a precipitation code gets no cold sentence", () => {
+  const cold = "a cold day without snow";
+  assert.ok(!buildCfPrompt("Bangkok", { tempMinC: 27, tempMaxC: 34, wmoCode: 1 }).includes(cold));
+  assert.ok(!buildCfPrompt("Moscow", { tempMinC: -7.1, tempMaxC: 0.3, wmoCode: 71 }).includes(cold));
+  assert.ok(!buildCfPrompt("Sapporo", { tempMinC: -15.8, tempMaxC: 2.5, wmoCode: 51 }).includes(cold));
 });
 
 test("buildCfPrompt: never asks the model to draw text or look up weather", () => {
