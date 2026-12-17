@@ -16,7 +16,11 @@ export default function WeatherPage() {
   const [weather, setWeather] = useState<WeatherData | null>(null);
   const [generating, setGenerating] = useState(false);
   const [results, setResults] = useState<Record<string, ProviderResponse> | null>(null);
-  const [prompt, setPrompt] = useState<string | null>(null);
+  const [prompts, setPrompts] = useState<Record<string, string> | null>(null);
+  const [generated, setGenerated] = useState<{ city: string; weather: WeatherData | null } | null>(
+    null,
+  );
+  const [requestError, setRequestError] = useState<string | null>(null);
 
   const resolveLocation = useCallback(async (lat: number, lon: number) => {
     setCoords({ lat, lon });
@@ -54,7 +58,9 @@ export default function WeatherPage() {
   async function handleGenerate(cityName: string) {
     setGenerating(true);
     setResults(null);
-    setPrompt(null);
+    setPrompts(null);
+    setGenerated(null);
+    setRequestError(null);
     try {
       const res = await fetch("/api/weather/generate", {
         method: "POST",
@@ -66,18 +72,18 @@ export default function WeatherPage() {
         }),
       });
       const data = (await res.json()) as {
-        prompt?: string;
+        prompts?: Record<string, string>;
+        weather?: WeatherData | null;
         results?: Record<string, ProviderResponse>;
         error?: string;
       };
       if (!res.ok) throw new Error(data.error ?? `HTTP ${res.status}`);
-      setPrompt(data.prompt ?? null);
+      setPrompts(data.prompts ?? null);
+      // 그림은 서버가 읽은 날씨로 그렸다 — 오버레이도 그 값이 맞다.
+      setGenerated({ city: cityName, weather: data.weather ?? null });
       setResults(data.results ?? null);
     } catch (err) {
-      setResults({
-        Gemini: { error: (err as Error).message },
-        OpenAI: { error: (err as Error).message },
-      });
+      setRequestError((err as Error).message);
     } finally {
       setGenerating(false);
     }
@@ -124,15 +130,24 @@ export default function WeatherPage() {
         />
 
         {generating && (
-          <p className="py-12 text-center text-white/50">
-            두 provider가 동시에 이미지를 굽고 있습니다...
-          </p>
+          <p className="py-12 text-center text-white/50">이미지를 굽고 있습니다...</p>
         )}
 
-        {results && <WeatherCompare results={results} prompt={prompt} />}
+        {requestError && (
+          <p className="py-8 text-center text-[#FF6B9D]">{requestError}</p>
+        )}
+
+        {results && generated && (
+          <WeatherCompare
+            results={results}
+            prompts={prompts}
+            city={generated.city}
+            weather={generated.weather ?? weather}
+          />
+        )}
 
         <footer className="mt-12 text-center text-xs text-white/30">
-          ⚠️ 이미지 생성 시 실제 API 비용이 발생합니다
+          ⚠️ 유료 provider는 실제 API 비용, Cloudflare는 무료 할당량(neurons)을 사용합니다
         </footer>
       </main>
     </div>
