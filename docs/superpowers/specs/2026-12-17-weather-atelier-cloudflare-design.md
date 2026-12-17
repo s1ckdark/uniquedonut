@@ -341,3 +341,11 @@ check-run succeeded in about two minutes and version
   Gemini/OpenAI panels (no keys).
 - Verification used nine images through the route (≈940 neurons by the price
   table) on top of the spike's ≈1.1k.
+- **Same day, dependency upgrade** (`e7b3dd8`: Next 16.5.3, OpenNext adapter
+  1.21.1, wrangler 4.175.0 — the adapter has to move with Next 16.5, see the
+  commit — live as version `2d7ed061-a1c5-4425-b809-8e8e7b2c34d6` from 08:03
+  UTC). The route was re-verified on the deployed worker with two images:
+  city only (`weather: null` and the no-weather prompt — by design, the route
+  looks weather up only when `lat`/`lon` are sent) and with Seoul's coordinates
+  (code 2, 2.5–5.9 °C, 3.6 s inside the worker). Both clean 576×1024 plates;
+  the second again had snow-covered roofs. ≈208 neurons by the price table.
