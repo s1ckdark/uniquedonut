@@ -96,13 +96,19 @@ src/data/donuts.ts                 shop card copy "by three AIs"
 - `weatherNegation(wmoCode): string` — rain codes (51–55, 61–65, 80–82,
   95–99): "Do not show snow, snow-covered roofs or falling snowflakes."; snow
   codes (71–77, 85–86): "Do not show rain or thunderstorms."; everything else:
-  "Do not show rain, falling snow or snow on the ground."
+  "Do not show rain, falling snow, snow on the ground, snow-covered roofs or
+  frost on trees."
+- `coldNoSnow(wmoCode, tempMinC): string` (internal) — for a code outside rain
+  and snow with a minimum below 3 °C, one more sentence that names the look to
+  paint, starting with a space: "It is a cold day without snow: bare tree
+  branches, brown dormant grass, dry grey rooftops and clear pavement.";
+  otherwise the empty string.
 - `buildCfPrompt(city, weather?)`:
   - always: `SCENE_BLOCK`, a blank line, the Cloudflare text block ("Leave the
     top third of the image as clean, empty open sky — a title will be added
     digitally on top. Render no text, no letters, no numbers and no logos
     anywhere in the image."), a blank line, `City name: {city}`.
-  - with weather: `\n\nCurrent weather to render: {describeWeather(code)} ({min}–{max}°C). Show this weather in the sky and the scene: {scene}. {negation}`
+  - with weather: `\n\nCurrent weather to render: {describeWeather(code)} ({min}–{max}°C). Show this weather in the sky and the scene: {scene}. {negation}{coldNoSnow}`
   - without weather: `\n\nCurrent weather to render: unknown. Show pleasant mild weather: a clear sunny sky with a few light clouds. Do not show rain or snow.`
 - `weatherEmoji(wmoCode): string` — 0 `☀️`, 1 `🌤️`, 2 `⛅`, 3 `☁️`, 45/48 `🌫️`,
   drizzle `🌦️`, rain `🌧️`, snow `🌨️`, thunderstorm `⛈️`, other `🌤️`.
@@ -335,10 +341,11 @@ check-run succeeded in about two minutes and version
   the deployed worker too. That image (Seoul, code 2, 2.5–5.9 °C) again showed
   light snow patches on roofs: the default negation says "snow on the ground"
   and never mentions roofs — the same gap that was closed for rain codes. Left
-  as is; offered as a follow-up.
-- **Not verified:** the neuron cost in the dashboard — neither the Aside
-  browser nor the shared browser is logged in to Cloudflare — and the
-  Gemini/OpenAI panels (no keys).
+  as is at the time; fixed later the same day, see below.
+- **Not verified:** the Gemini/OpenAI panels (no keys). The neuron cost could
+  not be read from the dashboard — neither the Aside browser nor the shared
+  browser is logged in to Cloudflare — but was measured later the same day
+  through the API, see below.
 - Verification used nine images through the route (≈940 neurons by the price
   table) on top of the spike's ≈1.1k.
 - **Same day, dependency upgrade** (`e7b3dd8`: Next 16.5.3, OpenNext adapter
@@ -349,3 +356,30 @@ check-run succeeded in about two minutes and version
   looks weather up only when `lat`/`lon` are sent) and with Seoul's coordinates
   (code 2, 2.5–5.9 °C, 3.6 s inside the worker). Both clean 576×1024 plates;
   the second again had snow-covered roofs. ≈208 neurons by the price table.
+- **Same day, roof snow fixed.** The default negation now names roofs and
+  trees, and below 3 °C the prompt adds one sentence that paints the snow-free
+  winter look. Evidence — Toronto at code 0 and −0.9–2.6 °C unless noted, one
+  seed per pair: negation alone left snow on 2 of 3 images; the abstract "It is
+  cold, but it has not snowed: the rooftops, the trees and the ground are
+  bare." on 3 of 7; dropping the temperature removed the snow but painted
+  spring (green grass and leafy trees in December, 2 of 2); the concrete look
+  was clean in 4 of 4, with the winter look intact (the two seeds where the
+  abstract sentence had failed, plus two unseeded images through the built
+  worker). Seoul (code 2, 2.5–5.9 °C) and Beijing were clean in 5 of 5 with the
+  wider negation alone. Small samples — a tendency, not proof. Also seen and
+  not addressed: klein still lettered a building with the city name in 2 of 5
+  Seoul images (once "서울", once a logo-like string) despite "Render no text".
+- **Same day, neurons measured** without the dashboard: the GraphQL Analytics
+  API (`viewer.accounts[].aiInferenceAdaptiveGroups`, `dimensions { modelId
+  neurons }`, `sum { totalNeurons }`, read with `wrangler auth token --json`)
+  reported, for 2026-12-17 UTC up to 09:00, 104.20 neurons per 576×1024
+  klein-4b image (24 images), 179.50 per 1008×1792 image (3) and 172.80 per
+  flux-1-schnell image (2): 29 requests, 3,384.9 neurons, 34 % of the free
+  10,000, experiments included. The ≈104 estimate holds; 30 images a day cost
+  ≈3,126.
+- **Same day, compatibility date** moved from 2024-12-30 to 2026-11-10 — the
+  adapter's own default (`MIN_WRANGLER_COMPATIBILITY_DATE`), one week before
+  two new runtime defaults (2026-11-17: `request.signal` on by default, new
+  module registry). Verified on the local worker (workerd 1.20261210.1): 16
+  pages, the API set and a D1 write; the endpoints answering 401/400/404
+  answer the same on the old date in production.
